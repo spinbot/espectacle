@@ -17,6 +17,8 @@ enum ShapeGenerator {
         switch s.kind {
         case .panel:
             return panel(s)
+        case .rings:
+            return rings(s)
         case .grid:
             return grid(s)
         case .cone where !s.spiral:
@@ -64,6 +66,36 @@ enum ShapeGenerator {
                 let i = back ? inner - 1 - i0 : i0
                 if vertical { out.append((fromRight ? cols - 1 - o : o, fromTop ? rows - 1 - i : i)) }
                 else { out.append((fromRight ? cols - 1 - i : i, fromTop ? rows - 1 - o : o)) }
+            }
+        }
+        return out
+    }
+
+    /// LEDs on each ring, innermost first.
+    static func ringCounts(_ s: PlantShape) -> [Int] {
+        if !s.ringCounts.isEmpty { return s.ringCounts.map { max(1, $0) } }
+        let pitch = max(0.001, s.pitch), gap = max(0, s.ringGap)
+        return (0..<max(1, s.rows)).map { k in
+            let r = max(0, s.width) / 2 + Float(k) * gap
+            return max(1, Int((2 * Float.pi * r / pitch).rounded()))
+        }
+    }
+
+    /// Concentric rings in wiring order: standing up facing the street (bottom edge at the prop's height), or flat.
+    private static func rings(_ s: PlantShape) -> [SIMD3<Float>] {
+        let counts = ringCounts(s), gap = max(0, s.ringGap)
+        let radii = counts.indices.map { max(0, s.width) / 2 + Float($0) * gap }
+        let outer = radii.last ?? 0
+        let order: [Int] = s.start == "inner" ? Array(counts.indices) : Array(counts.indices.reversed())
+        let a0 = s.startAngle * .pi / 180
+        var out: [SIMD3<Float>] = []
+        for (i, k) in order.enumerated() {
+            let n = counts[k], r = radii[k]
+            let dir: Float = (s.clockwise ? -1 : 1) * (s.zigzag && i % 2 == 1 ? -1 : 1)
+            for j in 0..<n {
+                let a = a0 + dir * 2 * .pi * Float(j) / Float(n)
+                let x = r * cos(a), v = r * sin(a)
+                out.append(s.flat ? SIMD3(x, 0, -v) : SIMD3(x, outer + v, 0))
             }
         }
         return out

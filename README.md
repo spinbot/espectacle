@@ -371,7 +371,9 @@ this angle; LED positions and prop placements don't change.
 ## Drawn props, clones and shared strings
 
 - **Drawn shapes** (Props tab in the app or on the website → Add): grid, cone (mega tree: strands or one
-  spiral), polyline, circle and arch. Set the size, where the first LED is and how it is wired (zigzag,
+  spiral), polyline, circle, arch, matrix panel and concentric rings (ready-made WS2812 ring discs such as
+  the 241-LED 1+8+12+…+60, your own LEDs per ring, or rings of strip from a ring count, LED spacing and ring
+  spacing). Set the size, where the first LED is and how it is wired (zigzag,
   rows/columns, clockwise...), and the LED count directly or as LEDs per metre. No scanning needed.
 - **Clone** copies a prop's shape (scanned or drawn) half a metre to the right. Give the copy its own LEDs.
 - **LED ranges** let several props share one string: each range is a controller string, the first LED

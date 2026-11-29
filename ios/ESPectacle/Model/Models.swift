@@ -120,7 +120,7 @@ struct PlantPart: Codable, Equatable, Hashable {
 }
 
 enum ShapeKind: String, Codable, CaseIterable, Identifiable {
-    case panel, grid, cone, polyline, circle, arch
+    case panel, grid, cone, polyline, circle, arch, rings
     var id: String { rawValue }
     var name: String {
         switch self {
@@ -130,6 +130,7 @@ enum ShapeKind: String, Codable, CaseIterable, Identifiable {
         case .polyline: return "Polyline"
         case .circle: return "Circle"
         case .arch: return "Arch"
+        case .rings: return "Rings (concentric)"
         }
     }
     var symbol: String {
@@ -140,6 +141,7 @@ enum ShapeKind: String, Codable, CaseIterable, Identifiable {
         case .polyline: return "point.topleft.down.to.point.bottomright.curvepath"
         case .circle: return "circle"
         case .arch: return "rainbow"
+        case .rings: return "target"
         }
     }
 }
@@ -177,6 +179,17 @@ struct PlantShape: Codable, Equatable {
     var pitch: Float = 0.01
     var tilesX = 1
     var tilesY = 1
+    // rings: `rows` concentric rings, the innermost `width` across (0 = one LED in the middle), each `ringGap`
+    // further out, LEDs `pitch` apart. `ringCounts` (innermost first), when not empty, gives each ring's LEDs
+    // instead. start "outer" / "inner"; each ring starts at startAngle; zigzag = every other ring runs back.
+    var ringGap: Float = 0.05
+    var ringCounts: [Int] = []
+
+    /// Ready-made WS2812 ring discs (centre LED plus rings about 1 cm apart).
+    static let ringPresets: [(name: String, counts: [Int])] = [
+        ("241-LED disc (9 rings)", [1, 8, 12, 16, 24, 32, 40, 48, 60]),
+        ("93-LED disc (6 rings)", [1, 8, 12, 16, 24, 32]),
+    ]
 
     init(kind: ShapeKind) {
         self.kind = kind
@@ -187,6 +200,9 @@ struct PlantShape: Codable, Equatable {
         case .circle: width = 0.6; count = 60
         case .arch: width = 1.5; height = 0.8; count = 50; start = "left"
         case .panel: rows = 8; columns = 32; count = 256; start = "topLeft"; vertical = true; zigzag = true
+        case .rings:
+            ringCounts = Self.ringPresets[0].counts; rows = ringCounts.count; width = 0; ringGap = 0.01; pitch = 0.0125
+            count = 241; start = "outer"; startAngle = 90; clockwise = true; zigzag = false
         }
     }
 
@@ -214,6 +230,8 @@ struct PlantShape: Codable, Equatable {
         pitch = try c.decodeIfPresent(Float.self, forKey: .pitch) ?? pitch
         tilesX = try c.decodeIfPresent(Int.self, forKey: .tilesX) ?? tilesX
         tilesY = try c.decodeIfPresent(Int.self, forKey: .tilesY) ?? tilesY
+        ringGap = try c.decodeIfPresent(Float.self, forKey: .ringGap) ?? ringGap
+        if c.contains(.ringCounts) { ringCounts = try c.decodeIfPresent([Int].self, forKey: .ringCounts) ?? [] }
     }
 
     func encode(to encoder: Encoder) throws {
@@ -226,11 +244,12 @@ struct PlantShape: Codable, Equatable {
         try c.encode(turns, forKey: .turns); try c.encode(flat, forKey: .flat); try c.encode(startAngle, forKey: .startAngle)
         try c.encode(clockwise, forKey: .clockwise); try c.encode(reverse, forKey: .reverse); try c.encode(points, forKey: .points)
         if kind == .panel { try c.encode(pitch, forKey: .pitch); try c.encode(tilesX, forKey: .tilesX); try c.encode(tilesY, forKey: .tilesY) }
+        if kind == .rings { try c.encode(pitch, forKey: .pitch); try c.encode(ringGap, forKey: .ringGap); try c.encode(ringCounts, forKey: .ringCounts) }
     }
 
     private enum CodingKeys: String, CodingKey {
         case kind, count, perMetre, width, height, topWidth, rows, columns, start, vertical, zigzag, spiral, turns
-        case flat, startAngle, clockwise, reverse, points, pitch, tilesX, tilesY
+        case flat, startAngle, clockwise, reverse, points, pitch, tilesX, tilesY, ringGap, ringCounts
     }
 }
 

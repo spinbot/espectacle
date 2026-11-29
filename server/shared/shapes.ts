@@ -1,4 +1,4 @@
-// Drawn plants: grids, cones (mega trees), polylines, circles and arches. Generates the same kind of map
+// Drawn plants: grids, cones (mega trees), polylines, circles, arches, matrix panels and concentric rings. Generates the same kind of map
 // a scan produces (plant space, metres: origin on the ground under the middle, Y up, +Z towards the
 // street), marked portable so it stays valid whatever strings the plant is wired to.
 // Keep in step with ShapeGenerator.swift in the app.
@@ -7,7 +7,7 @@ import type { PlantMap, PlantShape, ShapeKind, MappedLED } from './project.js';
 type P = [number, number, number];
 
 export const SHAPE_NAMES: Record<ShapeKind, string> = {
-  grid: 'Grid', cone: 'Cone (mega tree)', polyline: 'Polyline', circle: 'Circle', arch: 'Arch', panel: 'Panel (matrix)',
+  grid: 'Grid', cone: 'Cone (mega tree)', polyline: 'Polyline', circle: 'Circle', arch: 'Arch', panel: 'Panel (matrix)', rings: 'Rings (concentric)',
 };
 
 export function newShape(kind: ShapeKind): PlantShape {
@@ -23,7 +23,45 @@ export function newShape(kind: ShapeKind): PlantShape {
     case 'circle': return { ...s, width: 0.6, count: 60 };
     case 'arch': return { ...s, width: 1.5, height: 0.8, count: 50, start: 'left' };
     case 'panel': return { ...s, rows: 8, columns: 32, count: 256, pitch: 0.01, tilesX: 1, tilesY: 1, start: 'topLeft', vertical: true, zigzag: true };
+    case 'rings': return { ...s, ...RING_PRESETS[0].shape, ringCounts: [...RING_PRESETS[0].shape.ringCounts!], count: 241, pitch: 0.0125, start: 'outer', startAngle: 90, clockwise: true, zigzag: false };
   }
+}
+
+/** Ready-made WS2812 ring discs (centre LED plus rings about 1 cm apart, about 16 cm across). */
+export const RING_PRESETS: { name: string; shape: Partial<PlantShape> }[] = [
+  { name: '241-LED disc (9 rings)', shape: { ringCounts: [1, 8, 12, 16, 24, 32, 40, 48, 60], rows: 9, width: 0, ringGap: 0.01 } },
+  { name: '93-LED disc (6 rings)', shape: { ringCounts: [1, 8, 12, 16, 24, 32], rows: 6, width: 0, ringGap: 0.01 } },
+];
+
+/** LEDs on each ring, innermost first. */
+export function ringCounts(s: PlantShape): number[] {
+  if (s.ringCounts?.length) return s.ringCounts.map(n => Math.max(1, Math.round(n)));
+  const pitch = Math.max(0.001, s.pitch ?? 0.0333), gap = Math.max(0, s.ringGap ?? 0.05);
+  return Array.from({ length: Math.max(1, Math.round(s.rows)) }, (_, k) => {
+    const r = Math.max(0, s.width) / 2 + k * gap;
+    return Math.max(1, Math.round((2 * Math.PI * r) / pitch));
+  });
+}
+
+/** Concentric rings in wiring order. Standing up facing the street (bottom edge at the prop's height), or flat. */
+function ringPoints(s: PlantShape): P[] {
+  const counts = ringCounts(s), gap = Math.max(0, s.ringGap ?? 0.05);
+  const radii = counts.map((_, k) => Math.max(0, s.width) / 2 + k * gap);
+  const R = radii[radii.length - 1];
+  const order = counts.map((_, k) => k);
+  if (s.start !== 'inner') order.reverse();
+  const a0 = (s.startAngle * Math.PI) / 180;
+  const out: P[] = [];
+  order.forEach((k, i) => {
+    const n = counts[k], r = radii[k];
+    const dir = (s.clockwise ? -1 : 1) * (s.zigzag && i % 2 === 1 ? -1 : 1);
+    for (let j = 0; j < n; j++) {
+      const a = a0 + (dir * 2 * Math.PI * j) / n;
+      const x = r * Math.cos(a), v = r * Math.sin(a);
+      out.push(s.flat ? [x, 0, -v] : [x, R + v, 0]);
+    }
+  });
+  return out;
 }
 
 const dist = (a: P, b: P) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
@@ -97,6 +135,7 @@ function wirePath(s: PlantShape): { pts: P[]; closed: boolean } {
 /** LED positions in wiring order. */
 export function shapePoints(s: PlantShape): P[] {
   if (s.kind === 'panel') return panelPoints(s);
+  if (s.kind === 'rings') return ringPoints(s);
   if (s.kind === 'grid') {
     const R = Math.max(1, Math.round(s.rows)), C = Math.max(1, Math.round(s.columns));
     const x = (c: number) => (C > 1 ? s.width * (c / (C - 1) - 0.5) : 0);

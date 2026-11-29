@@ -61,7 +61,7 @@ export interface PlantPart {
   count: number;
 }
 
-export type ShapeKind = 'grid' | 'cone' | 'polyline' | 'circle' | 'arch' | 'panel';
+export type ShapeKind = 'grid' | 'cone' | 'polyline' | 'circle' | 'arch' | 'panel' | 'rings';
 
 /**
  * A drawn (not scanned) shape. Sizes in metres; LEDs are spread evenly along it.
@@ -92,6 +92,13 @@ export interface PlantShape {
   pitch?: number;
   tilesX?: number;
   tilesY?: number;
+  // rings: concentric rings (LED ring boards or rings of strip). `rows` rings, the innermost `width`
+  // across (0 = a single LED in the middle), each `ringGap` metres further out, LEDs `pitch` apart
+  // along each ring. `ringCounts` (innermost first), when not empty, gives each ring's LEDs instead
+  // (ready-made discs: 1, 8, 12, 16, 24, 32, 40, 48, 60). start 'outer' | 'inner' = the ring the data
+  // comes in on; each ring starts at startAngle; zigzag = every other ring runs back.
+  ringGap?: number;
+  ringCounts?: number[];
 }
 
 export interface Plant {

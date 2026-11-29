@@ -78,6 +78,31 @@ struct ShapeEditorSections: View {
                     Text("Columns").tag(true); Text("Rows").tag(false)
                 }
                 Toggle("Zigzag (serpentine)", isOn: $shape.zigzag)
+            case .rings:
+                Picker("Rings", selection: ringMode) {
+                    ForEach(PlantShape.ringPresets.indices, id: \.self) { Text(PlantShape.ringPresets[$0].name).tag("\($0)") }
+                    Text("My own LEDs per ring").tag("list")
+                    Text("Even LED spacing").tag("even")
+                }
+                if shape.ringCounts.isEmpty {
+                    whole("Number of rings", $shape.rows)
+                    millimetres("LED spacing", $shape.pitch, min: 1)
+                } else {
+                    HStack {
+                        Text("LEDs per ring")
+                        TextField("1, 8, 12, 16", text: ringList)
+                            .multilineTextAlignment(.trailing)
+                    }
+                }
+                millimetres("Ring spacing", $shape.ringGap)
+                millimetres("Innermost ring diameter", $shape.width)
+                Picker("Data comes in on", selection: $shape.start) {
+                    Text("The outer ring").tag("outer"); Text("The inner ring").tag("inner")
+                }
+                number("Each ring starts at (°)", $shape.startAngle, step: 15)
+                Toggle("Clockwise", isOn: $shape.clockwise)
+                Toggle("Every other ring runs back", isOn: $shape.zigzag)
+                Toggle("Lying flat", isOn: $shape.flat)
             }
         } header: {
             Text(shape.kind.name)
@@ -118,6 +143,56 @@ struct ShapeEditorSections: View {
         case .arch: return "Standing up, facing the street. Turn the prop to angle it."
         case .polyline: return "The LEDs are spread evenly along the line through the points."
         case .panel: return "Facing the street; panels chain from the first-LED corner along each row of panels. Great for Marquee and Video."
+        case .rings:
+            return ShapeGenerator.ringCounts(shape).map(String.init).joined(separator: " + ")
+                + " (from the middle out). An innermost diameter of 0 puts one LED in the middle. "
+                + "0° is the right-hand side, 90° the top. LED spacing: 30 per metre is 33.3 mm."
+        }
+    }
+
+    /// Which ring layout: a preset's index, "list" (own counts) or "even" (counts from the LED spacing).
+    private var ringMode: Binding<String> {
+        Binding(get: {
+            if shape.ringCounts.isEmpty { return "even" }
+            if let i = PlantShape.ringPresets.firstIndex(where: { $0.counts == shape.ringCounts }) { return "\(i)" }
+            return "list"
+        }, set: { v in
+            switch v {
+            case "even":
+                // Keep the look: the spacing that gives the current outer ring its LEDs.
+                let n = ShapeGenerator.ringCounts(shape)
+                let r = shape.width / 2 + Float(n.count - 1) * shape.ringGap
+                if r > 0, let last = n.last { shape.pitch = 2 * .pi * r / Float(last) }
+                shape.ringCounts = []
+            case "list":
+                shape.ringCounts = ShapeGenerator.ringCounts(shape)
+            default:
+                if let i = Int(v), PlantShape.ringPresets.indices.contains(i) {
+                    shape.ringCounts = PlantShape.ringPresets[i].counts; shape.width = 0; shape.ringGap = 0.01
+                }
+            }
+            shape.rows = ShapeGenerator.ringCounts(shape).count
+        })
+    }
+
+    private var ringList: Binding<String> {
+        Binding(get: { shape.ringCounts.map(String.init).joined(separator: ", ") },
+                set: { text in
+                    let n = text.split(whereSeparator: { !$0.isNumber }).compactMap { Int($0) }.filter { $0 > 0 }
+                    if !n.isEmpty { shape.ringCounts = n; shape.rows = n.count }
+                })
+    }
+
+    private func millimetres(_ label: String, _ metres: Binding<Float>, min: Float = 0) -> some View {
+        HStack {
+            Text(label)
+            Spacer()
+            TextField(label, value: Binding(get: { metres.wrappedValue * 1000 }, set: { metres.wrappedValue = Swift.max($0, min) / 1000 }),
+                      format: .number.precision(.fractionLength(0...1)))
+                .keyboardType(.decimalPad)
+                .multilineTextAlignment(.trailing)
+                .frame(width: 80)
+            Text("mm").foregroundStyle(.secondary)
         }
     }
 

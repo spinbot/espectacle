@@ -1,7 +1,7 @@
 // The Plants tab: position, wiring (whole strings or LED ranges), drawn shapes, cloning.
 import type { AppData, Plant, PlantPart, PlantShape, ShapeKind } from '../../shared/project.js';
 import { mapIsCurrent, ledCountOf, ledOwners, stringsOf, fitMap, reverseMap } from '../../shared/layout.js';
-import { SHAPE_NAMES, newShape, shapeMap } from '../../shared/shapes.js';
+import { SHAPE_NAMES, newShape, shapeMap, RING_PRESETS, ringCounts } from '../../shared/shapes.js';
 import { uuid } from '../../shared/show.js';
 
 export interface PlantsHost {
@@ -40,7 +40,7 @@ export function renderPlants(box: HTMLElement, host: PlantsHost) {
     </details>
     <div class="add-plant">
       <span class="sub">Add:</span>
-      ${(['panel', 'grid', 'cone', 'polyline', 'circle', 'arch'] as ShapeKind[]).map(k => `<button data-add="${k}">${SHAPE_NAMES[k]}</button>`).join('')}
+      ${(['panel', 'grid', 'cone', 'polyline', 'circle', 'arch', 'rings'] as ShapeKind[]).map(k => `<button data-add="${k}">${SHAPE_NAMES[k]}</button>`).join('')}
       <button data-add="scan" title="A prop you'll scan with the app">Prop to scan</button>
     </div>
     <div id="plant-list"></div>`;
@@ -365,6 +365,23 @@ function shapeEditor(box: HTMLElement, p: Plant, changed: () => void) {
         select('vertical', 'Wired along', [['true', 'Columns'], ['false', 'Rows']]) + check('zigzag', 'Zigzag (serpentine)');
       break;
     }
+    case 'rings': {
+      const list = s.ringCounts?.length ? s.ringCounts.join(', ') : '';
+      const preset = RING_PRESETS.findIndex(x => x.shape.ringCounts!.join(', ') === list);
+      const mm = (attr: string, label: string, v: number, min = 0) =>
+        `<label>${label} <input ${attr} type="number" step="0.5" min="${min}" value="${Math.round(v * 10000) / 10}"></label>`;
+      fields = `<label>Rings <select data-ringpreset>${RING_PRESETS.map((x, i) => `<option value="${i}" ${i === preset ? 'selected' : ''}>${x.name}</option>`).join('')}
+          <option value="list" ${preset < 0 && list ? 'selected' : ''}>My own LEDs per ring</option>
+          <option value="even" ${!list ? 'selected' : ''}>Even LED spacing</option></select></label>` +
+        (list ? `<label>LEDs per ring, innermost first <input data-ringlist value="${list}" placeholder="1, 8, 12, 16"></label>`
+              : num('rows', 'Number of rings', 1, 1) + mm('data-pitch', 'LED spacing (mm; 30/m = 33.3)', s.pitch ?? 0.0333, 1)) +
+        mm('data-gap', 'Ring spacing (mm)', s.ringGap ?? 0.05) +
+        mm('data-inner', 'Innermost ring diameter (mm; 0 = one LED in the middle)', s.width) +
+        select('start', 'Data comes in on', [['outer', 'The outer ring'], ['inner', 'The inner ring']]) +
+        num('startAngle', 'Each ring starts at (°)', 15, -360) + check('clockwise', 'Clockwise') +
+        check('zigzag', 'Every other ring runs back') + check('flat', 'Lying flat (else standing, facing the street)');
+      break;
+    }
   }
   const n = p.map?.leds.length ?? 0;
   box.innerHTML = `<h3>Shape</h3><div class="grid shape">${fields}</div>
@@ -404,6 +421,31 @@ function shapeEditor(box: HTMLElement, p: Plant, changed: () => void) {
     s.columns = c; s.rows = r;
     done(true);
   };
+  const rp = box.querySelector<HTMLSelectElement>('[data-ringpreset]');
+  if (rp) rp.onchange = () => {
+    if (rp.value === 'even') {
+      const n = ringCounts(s);                     // keep the look: spacing from the current outer ring
+      const r = s.width / 2 + (n.length - 1) * (s.ringGap ?? 0.05);
+      s.pitch = r > 0 ? Math.round((2 * Math.PI * r / n[n.length - 1]) * 10000) / 10000 : s.pitch;
+      s.ringCounts = [];
+    } else if (rp.value === 'list') s.ringCounts = ringCounts(s);
+    else Object.assign(s, RING_PRESETS[Number(rp.value)].shape, { ringCounts: [...RING_PRESETS[Number(rp.value)].shape.ringCounts!] });
+    s.rows = ringCounts(s).length;
+    done(true);
+  };
+  const rl = box.querySelector<HTMLInputElement>('[data-ringlist]');
+  if (rl) rl.onchange = () => {
+    const n = rl.value.split(/[^0-9]+/).map(Number).filter(v => v > 0);
+    if (!n.length) return;
+    s.ringCounts = n; s.rows = n.length;
+    done(true);
+  };
+  const mmInput = (sel: string, set: (m: number) => void) => {
+    const el = box.querySelector<HTMLInputElement>(sel);
+    if (el) el.oninput = () => { const v = Number(el.value); if (el.value !== '' && v >= 0) { set(v / 1000); done(); } };
+  };
+  mmInput('[data-gap]', m => { s.ringGap = m; });
+  mmInput('[data-inner]', m => { s.width = m; });
   const pitch = box.querySelector<HTMLInputElement>('[data-pitch]');
   if (pitch) pitch.oninput = () => { const v = Number(pitch.value); if (v > 0) { s.pitch = v / 1000; done(); } };
   const cm = box.querySelector<HTMLSelectElement>('[data-countmode]');
@@ -434,5 +476,6 @@ function hint(s: PlantShape) {
     case 'arch': return 'Standing up, facing the street; turn the prop to angle it.';
     case 'polyline': return 'Points are in metres from the prop\'s position: X right, Y up, Z towards the street.';
     case 'panel': return 'Facing the street, bottom edge at the prop\'s height. Panels chain from the first-LED corner along each row of panels. Great for Marquee and Video.';
+    case 'rings': return `${ringCounts(s).join(' + ')}. Facing the street, bottom edge at the prop's height. 0° is the right-hand side, 90° the top; rings are wired one after another.`;
   }
 }
