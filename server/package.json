@@ -11,7 +11,8 @@
     "build:wasm": "sh wasm/build.sh",
     "typecheck": "tsc --noEmit",
     "start": "node --enable-source-maps dist/server.js",
-    "dev": "npm run build && npm start"
+    "dev": "npm run build && npm start",
+    "build:demo": "node web/build-demo.mjs"
   },
   "dependencies": {
     "esp-web-tools": "^10.5.2",

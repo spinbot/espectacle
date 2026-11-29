@@ -6,6 +6,9 @@ drive the LEDs, and an iOS app manages the controllers, works out where every LE
 with the camera and LiDAR, and runs position-aware animations. On Android, a scanner app does the
 scanning and the server's website does the rest.
 
+**Try it:** [the demo](https://spinbot.github.io/espectacle/demo/) runs the website in your browser with a
+made-up yard and pretend controllers.
+
 ```
 server/     Optional home server + website: shared project, 3D yard view, effect preview (Docker)
 firmware/   PlatformIO project for the ESP32-S2 (Arduino framework)

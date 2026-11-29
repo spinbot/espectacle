@@ -110,7 +110,15 @@ npm install
 npm run build        # web/public/app.js and dist/server.js
 npm run typecheck
 npm run build:wasm   # rebuild web/public/fx.wasm after changing firmware/src/effects.cpp (needs clang + wasm-ld)
+npm run build:demo   # the demo website into ../docs/demo (GitHub Pages)
 ```
+
+**The demo** (`docs/demo`, linked from the landing page) is this website with the server replaced by
+`web/src/demo/server.ts`, which answers the `/api` calls in the browser: the project and settings in
+localStorage, the yard scan and music in IndexedDB, and every controller "online". It starts with a made-up
+yard (`web/src/demo/seed.ts`). Firmware builds, updates and videos say they need a real server. Backups are
+the same `.tar.gz` as the server's, so a demo project restores on a real server and the other way round.
+Rebuild it after changing the website.
 
 The layout maths in `shared/layout.ts` is a port of the app's `TreeStore` geometry code; keep the
 two in step.
