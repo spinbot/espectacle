@@ -16,10 +16,18 @@ struct ShowSeg {
   Frame    group;      // for FRAME_GROUP
   uint8_t  hasDir;     // direction of travel for moving effects
   int16_t  dx, dy, dz;
+  // Text effects (firmware 1.15+, segments of 29 integers): 0 = no text given (the server streams it),
+  // else 1 + its index in the show's texts. Box as in FxText (box[0] > box[1]: measure here).
+  uint8_t  text;
+  int16_t  box[4];
+  uint32_t target;     // countdown: wall-clock seconds (0: next Christmas)
 };
 
 bool     showBegin(uint32_t id, uint16_t count);   // allocate; stops any playback
 bool     showAdd(uint16_t idx, const ShowSeg &s);
+#define  SHOW_TEXTS 64
+bool     showAddText(const char *text);                // texts come with the first chunk, in order
+uint8_t  showTextCount();
 bool     showCommit();                             // checks the upload is complete
 void     showClear();
 void     showPlay(int64_t startUpMs);              // uptime (ms) at which show time 0 happens

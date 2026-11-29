@@ -14,6 +14,8 @@ enum ShowCompiler {
         var mode: Int           // 1: each plant on its own, 2: the group as one plant (FRAME_* in effects.h)
         var group: [Int]        // the group's box, seven integers (used with mode 2)
         var dir: [Int]? = nil   // direction of travel (4096 == 1), nil = the effect's default
+        var text: String? = nil     // text effects (Marquee, Countdown): the clip's text
+        var target: Double? = nil   // countdown: ms since 1970 (nil: next Christmas)
 
         /// Nineteen integers, or twenty-three with the direction (hasDir, dx, dy, dz; firmware 1.6+).
         func ints(withDirection: Bool) -> [Int] {
@@ -67,11 +69,14 @@ enum ShowCompiler {
                                   scl: c.scl, rate: rate(forCycle: c.cycle(bpm: show.bpm)), c1: c.c1, c2: c.c2,
                                   mode: win.track.together ? 2 : 1,
                                   group: win.track.together ? (frames[win.track.id] ?? unitFrame) : unitFrame,
-                                  dir: c.dirVector)
+                                  dir: c.dirVector,
+                                  text: TextPicture.isText(c.fx) ? (c.text ?? "") : nil,
+                                  target: c.fx == 202 ? c.target : nil)
                 if var last = out.last, last.zone == zone, last.t1 == a,
                    last.p0 == seg.p0, last.fx == seg.fx, last.pal == seg.pal, last.bri == seg.bri,
                    last.scl == seg.scl, last.rate == seg.rate, last.c1 == seg.c1, last.c2 == seg.c2,
-                   last.mode == seg.mode, last.group == seg.group, last.dir == seg.dir {
+                   last.mode == seg.mode, last.group == seg.group, last.dir == seg.dir,
+                   last.text == seg.text, last.target == seg.target {
                     last.t1 = b             // same clip continuing: extend
                     out[out.count - 1] = last
                 } else {
@@ -80,6 +85,52 @@ enum ShowCompiler {
             }
         }
         return out
+    }
+
+    /// A show as controllers that draw text effects themselves take it (firmware 1.15+): 29 integers per
+    /// segment (the 23 with directions, then text number, picture box and countdown target) and the texts.
+    struct TextUpload {
+        var ints: [[Int]]
+        var texts: [String]
+        var id: UInt32
+    }
+
+    /// Nil when the show has no text clips. `geo` is every controller's geometry (TreeStore.controllerGeometry):
+    /// each text picture is measured over all its LEDs, a "together" track as one picture, otherwise each
+    /// plant on its own (as the server does in shared/textfx.ts segmentTexts).
+    static func textUpload(_ segments: [Segment], geo: [String: [[Int]]]?, now: Date = Date()) -> TextUpload? {
+        guard segments.contains(where: { TextPicture.isText($0.fx) }) else { return nil }
+        func key(_ s: Segment) -> String {
+            let place = s.mode == 2 ? s.group.map(String.init).joined(separator: ",") : String(s.zone)
+            let dir = s.dir.map { $0.map(String.init).joined(separator: ",") } ?? "-"
+            return "\(s.p0)|\(s.fx)|\(s.pal)|\(s.c1)|\(s.c2)|\(s.scl)|\(s.rate)|\(s.mode)|\(place)|\(dir)|\(s.text ?? "")|\(s.target ?? -1)"
+        }
+        var groups: [String: Set<Int>] = [:]
+        for s in segments where TextPicture.isText(s.fx) { groups[key(s), default: []].insert(s.zone) }
+        var texts: [String] = []
+        var index: [String: Int] = [:]
+        var boxes: [String: [Int]] = [:]
+        let christmas = TextPicture.nextChristmasMs(now: now)
+        let ints = segments.map { s -> [Int] in
+            let base = s.ints(withDirection: true)
+            guard TextPicture.isText(s.fx) else { return base + [0, 1, 0, 1, 0, 0] }
+            let t = TextPicture.controllerText(s.text)
+            let i: Int
+            if let k = index[t] { i = k } else { i = texts.count; texts.append(t); index[t] = i }
+            let k = key(s)
+            if boxes[k] == nil {
+                boxes[k] = geo.flatMap { TextPicture.box($0, zones: groups[k], dir: s.dir) } ?? [1, 0, 1, 0]
+            }
+            let target = s.fx == 202 ? Int((s.target ?? christmas) / 1000) : 0
+            return base + [i + 1] + (boxes[k] ?? [1, 0, 1, 0]) + [target]
+        }
+        var h = FNV1a()
+        for row in ints { for v in row { h.add(v) } }
+        for t in texts {
+            for u in t.unicodeScalars { h.add(Int(u.value)) }
+            h.add(0)
+        }
+        return TextUpload(ints: ints, texts: texts, id: max(h.value, 1))
     }
 
     static func id(of segments: [Segment]) -> UInt32 {

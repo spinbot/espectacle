@@ -67,12 +67,14 @@ struct DeviceClient {
         return try JSONDecoder().decode(DeviceInfo.self, from: data)
     }
 
-    func setState(_ s: LightState) async throws {
-        let body: [String: Any] = [
+    /// `extras`: for text effects, the text, countdown target and picture box (TreeStore.textExtras).
+    func setState(_ s: LightState, extras: [String: Any]? = nil) async throws {
+        var body: [String: Any] = [
             "on": s.on, "fx": s.fx, "pal": s.pal, "bri": s.bri, "spd": s.spd, "scl": s.scl,
             "c1": s.c1, "c2": s.c2, "t": Self.clockMs(),
             "dir": s.dirVector.map { $0 as Any } ?? NSNull(),
         ]
+        if let extras { body.merge(extras) { _, new in new } }
         try await request("POST", "/api/state", json: body)
     }
 
@@ -133,19 +135,21 @@ struct DeviceClient {
         return best.offset
     }
 
-    /// Uploads a compiled show: nineteen integers per segment, or twenty-three with directions
-    /// (firmware 1.6+; see ShowCompiler.Segment).
-    func uploadShow(_ segments: [[Int]], id: UInt32) async throws {
+    /// Uploads a compiled show: nineteen integers per segment, twenty-three with directions (firmware
+    /// 1.6+), or twenty-nine with text effects and their `texts` (firmware 1.15+; see ShowCompiler).
+    func uploadShow(_ segments: [[Int]], id: UInt32, texts: [String]? = nil) async throws {
         let per = segments.first?.count ?? 19
         let chunk = 50
         var offset = 0
         repeat {
             let end = min(offset + chunk, segments.count)
             var q = ["offset": String(offset), "total": String(segments.count), "id": String(id)]
-            if per == 23 { q["per"] = "23" }
+            if per != 19 { q["per"] = String(per) }
             if end == segments.count { q["final"] = "1" }
             let flat = segments[offset..<end].flatMap { $0 }
-            try await request("POST", "/api/show", query: q, json: ["s": flat], timeout: 8)
+            var body: [String: Any] = ["s": flat]
+            if offset == 0, let texts { body["t"] = texts }
+            try await request("POST", "/api/show", query: q, json: body, timeout: 8)
             offset = end
         } while offset < segments.count
     }

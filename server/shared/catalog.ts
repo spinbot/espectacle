@@ -13,6 +13,8 @@ export interface EffectInfo {
   usesView?: boolean;
   /** Drawn by the server and streamed to the lights (needs the server running; firmware 1.8+). */
   online?: boolean;
+  /** Text (Marquee, Countdown): drawn by the controllers themselves on firmware 1.15+, streamed by the server to older ones. */
+  textFx?: boolean;
   usesText?: boolean;
   usesMedia?: boolean;
   usesTarget?: boolean;    // countdown: a date and time to count down to
@@ -52,11 +54,14 @@ export const EFFECTS: EffectInfo[] = [
   fx(23, 'Checker', { usesPalette: false, usesColor1: true, usesColor2: true, scaleLabel: 'Square size', usesView: true }),
 ];
 
-/** Online effects (ids 200+): drawn by the server (shared/online.ts), streamed to the controllers. */
+/**
+ * Effects with ids 200+. Video is drawn by the server (shared/online.ts) and streamed to the controllers;
+ * Marquee and Countdown are drawn by the controllers on firmware 1.15+ and streamed to older firmware.
+ */
 export const ONLINE_EFFECTS: EffectInfo[] = [
-  fx(200, 'Marquee', { scaleLabel: 'Text size', usesView: true, online: true, usesText: true }),
+  fx(200, 'Marquee', { scaleLabel: 'Text size', usesView: true, textFx: true, usesText: true }),
   fx(201, 'Video', { usesPalette: false, scaleLabel: 'Zoom', usesView: true, online: true, usesMedia: true }),
-  fx(202, 'Countdown', { scaleLabel: 'Text size', usesView: true, online: true, usesText: true, usesTarget: true }),
+  fx(202, 'Countdown', { scaleLabel: 'Text size', usesView: true, textFx: true, usesText: true, usesTarget: true }),
 ];
 
 export const ALL_EFFECTS = [...EFFECTS, ...ONLINE_EFFECTS];

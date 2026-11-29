@@ -371,6 +371,9 @@ struct DeviceInfo: Codable {
     var supportsCamera: Bool { firmwareAtLeast(1, 7) }
     /// Firmware 1.8 shows online effects (Marquee, Video) streamed by the server.
     var supportsOnline: Bool { firmwareAtLeast(1, 8) }
+    /// Firmware 1.15 draws Marquee, Countdown and messages itself when it is given the text.
+    var textFx: Bool?
+    var supportsText: Bool { textFx == true }
 
     func firmwareAtLeast(_ major: Int, _ minor: Int) -> Bool {
         let v = (fw ?? "0").split(separator: ".").compactMap { Int($0) } + [0, 0, 0]

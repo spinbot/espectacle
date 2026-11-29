@@ -37,6 +37,19 @@ static uint32_t  baseIdx = 0;
 static uint32_t  geoId = 0;
 static FxCtx     zoneCtx[MAX_ZONES];
 
+// The message overlay (ledsMessage): one picture per plant.
+static struct {
+  bool     on;
+  char     text[STATE_TEXT_BYTES];
+  uint32_t color;
+  uint8_t  scale;
+  uint64_t start, until;
+  uint32_t mask;
+  int16_t  box[MAX_ZONES][4];
+} msg;
+static FxCtx   msgCtx;
+static TextFit msgFit[MAX_ZONES];
+
 static uint8_t   lut[256];
 static int       lutBri = -1;
 static uint32_t  lastFrame = 0;
@@ -237,26 +250,114 @@ static void rebuildLut() {
 
 static void outputFrame(uint32_t sum);
 
+void ledsMessage(const char *text, uint32_t color, uint8_t scale, uint64_t startMs, uint64_t untilMs,
+                 uint32_t zoneMask, const int16_t boxes[][4]) {
+  strlcpy(msg.text, text, sizeof(msg.text));
+  msg.color = color & 0xFFFFFF;
+  msg.scale = scale;
+  msg.start = startMs;
+  msg.until = untilMs;
+  msg.mask = zoneMask & ~(1UL << OTHER_ZONE);
+  for (int z = 0; z < MAX_ZONES; z++) for (int k = 0; k < 4; k++) msg.box[z][k] = boxes[z][k];
+  msg.on = text[0] && untilMs > nowMs();
+}
+void ledsMessageClear() { msg.on = false; }
+bool ledsMessageActive() {
+  if (msg.on && nowMs() >= msg.until) msg.on = false;
+  return msg.on;
+}
+
+// Text pictures without a box from the sender: measured over this controller's LEDs (one picture per
+// context: the whole look, or each zone of a show).
+static void measureTextBoxes(bool show) {
+  int n = show ? MAX_ZONES : 1;
+  bool any = false;
+  for (int z = 0; z < n; z++) if (!zoneCtx[z].dark && zoneCtx[z].needBox && zoneCtx[z].textSlot >= 0) any = true;
+  if (!any) return;
+  int32_t box[MAX_ZONES][4];
+  for (int z = 0; z < n; z++) { box[z][0] = box[z][2] = 32767; box[z][1] = box[z][3] = -32767; }
+  for (uint16_t i = 0; i < total; i++) {
+    if (geo[i].zone == OTHER_ZONE) continue;
+    int z = show ? (geo[i].zone < MAX_ZONES ? geo[i].zone : 0) : 0;
+    FxCtx &c = zoneCtx[z];
+    if (c.dark || !c.needBox || c.textSlot < 0) continue;
+    int32_t a, b;
+    fxPictureXY(c, geo[i], a, b);
+    if (a < box[z][0]) box[z][0] = a;
+    if (a > box[z][1]) box[z][1] = a;
+    if (b < box[z][2]) box[z][2] = b;
+    if (b > box[z][3]) box[z][3] = b;
+  }
+  for (int z = 0; z < n; z++) {
+    FxCtx &c = zoneCtx[z];
+    if (!c.dark && c.needBox && c.textSlot >= 0) fxTextBox(c, c.fit, box[z][0], box[z][1], box[z][2], box[z][3]);
+  }
+}
+
+// The message's picture for each of its plants (from the street, like the server draws it).
+static void prepareMessage() {
+  FxText tx;
+  tx.text = msg.text;
+  tx.target = 0;
+  tx.box[0] = 1; tx.box[1] = 0; tx.box[2] = 1; tx.box[3] = 0;
+  tx.wallMs = nowMs();
+  FxParams p = {FX_MARQUEE, 0, 255, msg.scale, 4128, msg.color, 0, 0, 0, 0, 0, &tx};
+  uint64_t now = nowMs();
+  fxPrepare(msgCtx, p, now > msg.start ? now - msg.start : 0);
+  int32_t box[MAX_ZONES][4];
+  bool measure = false;
+  for (int z = 0; z < MAX_ZONES; z++) {
+    msgFit[z].ok = 0;
+    if (!((msg.mask >> z) & 1)) continue;
+    if (msg.box[z][0] <= msg.box[z][1]) fxTextBox(msgCtx, msgFit[z], msg.box[z][0], msg.box[z][1], msg.box[z][2], msg.box[z][3]);
+    else { measure = true; box[z][0] = box[z][2] = 32767; box[z][1] = box[z][3] = -32767; }
+  }
+  if (!measure) return;
+  for (uint16_t i = 0; i < total; i++) {
+    uint8_t z = geo[i].zone;
+    if (z >= MAX_ZONES || !((msg.mask >> z) & 1) || msg.box[z][0] <= msg.box[z][1]) continue;
+    int32_t a, b;
+    fxPictureXY(msgCtx, geo[i], a, b);
+    if (a < box[z][0]) box[z][0] = a;
+    if (a > box[z][1]) box[z][1] = a;
+    if (b < box[z][2]) box[z][2] = b;
+    if (b > box[z][3]) box[z][3] = b;
+  }
+  for (int z = 0; z < MAX_ZONES; z++)
+    if (((msg.mask >> z) & 1) && msg.box[z][0] > msg.box[z][1]) fxTextBox(msgCtx, msgFit[z], box[z][0], box[z][1], box[z][2], box[z][3]);
+}
+
 static void renderFrame() {
   if (lutBri != st.bri) rebuildLut();
 
   // A playing show gives every zone (plant) its own effect; otherwise one effect for all.
   bool show = showPlaying() && showFrame(uptimeMs(), zoneCtx);
   const uint8_t *overlay = ddpOverlay();  // messages from the server: drawn over everything
+  bool message = ledsMessageActive();     // ... or drawn here (firmware 1.15+)
   bool off = false;
   if (!show) {
     if (!st.on || showBlackedOut()) {
-      if (!overlay) {
+      if (!overlay && !message) {
         if (!darkShown) { clearAll(); showAll(); darkShown = true; }
         return;
       }
       off = true;                           // lights off, but a message is showing
     } else {
-      FxParams p = {st.fx, st.pal, 255, st.scl, fxRateFromSpeed(st.spd), st.c1, st.c2, st.dx, st.dy, st.dz, st.hasDir};
+      FxParams p = {st.fx, st.pal, 255, st.scl, fxRateFromSpeed(st.spd), st.c1, st.c2, st.dx, st.dy, st.dz, st.hasDir, nullptr};
+      FxText tx;
+      if (st.hasText) {
+        tx.text = st.text;
+        tx.target = st.target;
+        for (int k = 0; k < 4; k++) tx.box[k] = st.box[k];
+        tx.wallMs = nowMs();
+        p.tx = &tx;
+      }
       fxPrepare(zoneCtx[0], p, nowMs());
     }
   }
   darkShown = false;
+  if (!off) measureTextBoxes(show);
+  if (message) prepareMessage();
 
   uint32_t sum = 0;
   uint8_t *p = fb;
@@ -265,7 +366,7 @@ static void renderFrame() {
     const FxCtx &c = zoneCtx[show && geo[i].zone < MAX_ZONES ? geo[i].zone : 0];
     uint32_t col = 0;
     if (!c.dark && !off) {
-      if (fxIsOnline(c.fx)) col = layer ? ((uint32_t)layer[i * 3] << 16) | ((uint32_t)layer[i * 3 + 1] << 8) | layer[i * 3 + 2] : 0;
+      if (fxUsesLayer(c)) col = layer ? ((uint32_t)layer[i * 3] << 16) | ((uint32_t)layer[i * 3 + 1] << 8) | layer[i * 3 + 2] : 0;
       else col = fxPixel(c, geo[i], baseIdx + i);
       if (c.bri != 255) {
         uint16_t s = (uint16_t)c.bri + 1;
@@ -275,6 +376,11 @@ static void renderFrame() {
     if (overlay) {                         // black = see-through; anything else replaces the effect
       const uint8_t *o = overlay + i * 3;
       if (o[0] | o[1] | o[2]) col = ((uint32_t)o[0] << 16) | ((uint32_t)o[1] << 8) | o[2];
+    }
+    if (message && geo[i].zone < MAX_ZONES && ((msg.mask >> geo[i].zone) & 1)) {   // letters on dark, not see-through
+      bool lit;
+      uint32_t m = fxTextPixel(msgCtx, msgFit[geo[i].zone], geo[i], lit);
+      col = lit ? m : 0;
     }
     uint8_t r = lut[(col >> 16) & 0xFF], g = lut[(col >> 8) & 0xFF], b = lut[col & 0xFF];
     *p++ = r; *p++ = g; *p++ = b;

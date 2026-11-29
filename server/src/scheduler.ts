@@ -7,6 +7,7 @@ import { computeLayout, zoneOfPlantAt, type Layout } from '../shared/layout.js';
 import { compileShow, normaliseShow, showsOf, type Show, type Segment } from '../shared/show.js';
 import { activeSchedule, nextStart, type Schedule, type ScheduleStatus } from '../shared/schedule.js';
 import { Controllers, request } from './controllers.js';
+import { segmentTexts } from '../shared/textfx.js';
 import type { Streamer } from './streamer.js';
 
 const OTHER_ZONE = 31;
@@ -37,11 +38,16 @@ function segmentInts(s: Segment, withDir: boolean): number[] {
   return withDir ? base.concat(s.dir ? [1, ...s.dir] : [0, 0, 0, 0]) : base;
 }
 
+/** A show as one kind of controller takes it: its segments as integers (19, 23 or 29 each), and its texts. */
+interface ShowUpload { id: number; ints: number[][]; per: number; texts?: string[] }
+
 export class Scheduler {
   private showTimer?: NodeJS.Timeout;
   private busy = false;
   private activeId: string | null = null;
-  private current: { show: Show; id: number; ints: number[][]; per: number; t0: number; endsAt: number } | null = null;
+  // `plain` for every controller; `text` (29-integer segments with the texts) for those that draw text
+  // effects themselves (firmware 1.15+), when the show has any.
+  private current: { show: Show; plain: ShowUpload; text: ShowUpload | null; t0: number; endsAt: number } | null = null;
   private pausedId: string | null = null;      // "stop for now": this window stays off until it ends
   private manual: Show | null = null;          // a show started by hand (Home Assistant, API): plays once
   private online = new Set<string>();
@@ -188,7 +194,7 @@ export class Scheduler {
     this.streamer?.stopShow();
     const data = this.project();
     if (activeSchedule(data.schedule, new Date())) { this.activeId = null; await this.tick(); return; }
-    await Promise.allSettled(data.controllers.map(c => request(c.host, 'POST', '/api/state', { ...data.state, t: Date.now() })));
+    await Promise.allSettled(data.controllers.map(c => request(c.host, 'POST', '/api/state', this.controllers.stateBody(data.state))));
   }
 
   private async waitIdle() {
@@ -229,8 +235,9 @@ export class Scheduler {
         for (const c of back) {
           try {
             await this.sendGeometry(c.id, c.host, layout);
-            await this.load(c.id, c.host, this.current);
-            await this.play(c.host, this.current.id, this.current.t0);
+            const up = this.uploadFor(c.id, this.current);
+            await this.load(c.id, c.host, up);
+            await this.play(c.host, up.id, this.current.t0);
           } catch (e) { console.error(`scheduler: ${c.name}:`, e); }
         }
       }
@@ -251,7 +258,7 @@ export class Scheduler {
     const data = this.project();
     console.log(`scheduler: "${s?.name ?? 'schedule'}" ended`);
     await Promise.allSettled(data.controllers.map(c => s?.after === 'look'
-      ? request(c.host, 'POST', '/api/state', { ...data.state, t: Date.now() })
+      ? request(c.host, 'POST', '/api/state', this.controllers.stateBody(data.state))
       : request(c.host, 'POST', '/api/show/stop?dark=1')));
   }
 
@@ -276,12 +283,21 @@ export class Scheduler {
     const segs = compileShow(show, data.plants, zoneOfPlantAt, OTHER_ZONE, layout.groupFrame);
     if (!segs.length) {
       this.message = `"${show.name}" is empty.`;
-      this.current = { show, id: 0, ints: [], per: 19, t0: Date.now(), endsAt: Date.now() + 5000 };
+      this.current = { show, plain: { id: 0, ints: [], per: 19 }, text: null, t0: Date.now(), endsAt: Date.now() + 5000 };
       return this.current;
     }
     const withDir = segs.some(x => x.dir);
     const ints = segs.map(x => segmentInts(x, withDir));
     const id = fnv(ints.flat());
+    // Text effects drawn on the controllers: each segment also carries its text, picture box and target.
+    let text: ShowUpload | null = null;
+    if (segs.some(x => x.fx === 200 || x.fx === 202)) {
+      const t = segmentTexts(segs, layout, Date.now(), this.streamer?.zone() ?? 'UTC');
+      const ints29 = segs.map((x, i) => segmentInts(x, true).concat(
+        t.seg[i] ? [t.seg[i]!.text, ...(t.seg[i]!.box ?? [1, 0, 1, 0]), t.seg[i]!.target] : [0, 1, 0, 1, 0, 0]));
+      const chars = t.texts.flatMap(s => [...s].map(ch => ch.charCodeAt(0)).concat(0));
+      text = { id: fnv(ints29.flat().concat(chars)), ints: ints29, per: 29, texts: t.texts };
+    }
     const needs = segs.some(x => x.fx >= 200) ? [1, 8] : segs.some(x => x.fx >= 19) ? [1, 7] : withDir || segs.some(x => x.fx >= 15) ? [1, 6] : [1, 3];
 
     const online = data.controllers.filter(c => this.controllers.status.has(c.id));
@@ -290,16 +306,17 @@ export class Scheduler {
     this.message = old.length ? `${old.map(c => c.name).join(', ')} need${old.length === 1 ? 's' : ''} firmware ${needs.join('.')} or later for "${show.name}".` : null;
     const ready = online.filter(c => !old.includes(c));
 
-    const cur = { show, id, ints, per: withDir ? 23 : 19, t0: 0, endsAt: 0 };
+    const cur = { show, plain: { id, ints, per: withDir ? 23 : 19 }, text, t0: 0, endsAt: 0 };
     await Promise.allSettled(ready.map(async c => {
       await this.sendGeometry(c.id, c.host, layout);
-      await this.load(c.id, c.host, cur);
+      await this.load(c.id, c.host, this.uploadFor(c.id, cur));
     }));
     cur.t0 = Date.now() + LEAD_MS;
     cur.endsAt = cur.t0 + show.duration * 1000;
     this.current = cur;
-    this.streamer?.playShow(show, cur.t0);       // its online clips (marquee, video)
-    await Promise.allSettled(ready.map(c => this.play(c.host, id, cur.t0)));
+    // Its online clips: video for everyone, text only for controllers that don't draw it themselves.
+    this.streamer?.playShow(show, cur.t0, text ? new Set(ready.filter(c => this.controllers.drawsText(c.id)).map(c => c.id)) : undefined);
+    await Promise.allSettled(ready.map(c => this.play(c.host, this.uploadFor(c.id, cur).id, cur.t0)));
     console.log(`scheduler: playing "${show.name}" (${Math.round(show.duration)} s) on ${ready.length} controller(s)`);
     return cur;
   }
@@ -312,15 +329,22 @@ export class Scheduler {
     try { await this.next(s); } catch (e) { console.error('scheduler:', e); } finally { this.busy = false; }
   }
 
+  /** The version of the show a controller takes: with the texts when it draws text effects itself. */
+  private uploadFor(cid: string, cur: { plain: ShowUpload; text: ShowUpload | null }): ShowUpload {
+    return cur.text && this.controllers.drawsText(cid) ? cur.text : cur.plain;
+  }
+
   /** Uploads the show's segments unless the controller already holds it. */
-  private async load(cid: string, host: string, cur: { id: number; ints: number[][]; per: number }) {
+  private async load(cid: string, host: string, cur: ShowUpload) {
     if (this.controllers.status.get(cid)?.showId === cur.id) return;
     for (let offset = 0; offset < cur.ints.length; offset += 50) {
       const end = Math.min(offset + 50, cur.ints.length);
       const q = new URLSearchParams({ offset: String(offset), total: String(cur.ints.length), id: String(cur.id) });
       if (end === cur.ints.length) q.set('final', '1');
-      if (cur.per === 23) q.set('per', '23');
-      await request(host, 'POST', `/api/show?${q}`, { s: cur.ints.slice(offset, end).flat() }, 8000);
+      if (cur.per !== 19) q.set('per', String(cur.per));
+      const body: Record<string, unknown> = { s: cur.ints.slice(offset, end).flat() };
+      if (offset === 0 && cur.texts) body.t = cur.texts;
+      await request(host, 'POST', `/api/show?${q}`, body, 8000);
     }
   }
 

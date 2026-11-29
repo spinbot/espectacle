@@ -118,7 +118,9 @@ npm run build:demo   # the demo website into ../docs/demo (GitHub Pages)
 localStorage, the yard scan and music in IndexedDB, and every controller "online". It starts with a made-up
 yard (`web/src/demo/seed.ts`). Firmware builds, updates and videos say they need a real server. Backups are
 the same `.tar.gz` as the server's, so a demo project restores on a real server and the other way round.
-Rebuild it after changing the website.
+Rebuild it after changing the website. The demo and the landing page (only those, never the website your
+server serves) count visits with GoatCounter (no cookies): page views, plus clicks as named events
+(`data-goatcounter-click` on the landing page; tabs, effects and actions reported by `web/src/demo.ts`).
 
 The layout maths in `shared/layout.ts` is a port of the app's `TreeStore` geometry code; keep the
 two in step.

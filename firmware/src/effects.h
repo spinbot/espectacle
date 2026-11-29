@@ -24,6 +24,14 @@ struct Geo {
 #define FX_ONLINE_FIRST 200
 #define FX_ONLINE_LAST  209
 inline bool fxIsOnline(uint8_t fx) { return fx >= FX_ONLINE_FIRST && fx <= FX_ONLINE_LAST; }
+// Text effects (firmware 1.15+): drawn here when the sender gives the text (FxParams.tx), otherwise
+// streamed by the server like the other online effects. Video (201) is always streamed.
+#define FX_MARQUEE   200
+#define FX_VIDEO     201
+#define FX_COUNTDOWN 202
+inline bool fxIsText(uint8_t fx) { return fx == FX_MARQUEE || fx == FX_COUNTDOWN; }
+#define TEXT_MAX   64       // characters kept and drawn (longer text is cut)
+#define OTHER_ZONE 31       // LEDs on no plant: never show text
 inline uint8_t fxClamp(int fx) { return (fx >= FX_ONLINE_FIRST && fx <= FX_ONLINE_LAST) ? fx : (fx < 0 ? 0 : fx >= FX_COUNT ? FX_COUNT - 1 : fx); }
 #define PAL_COUNT 8
 #define MAX_ZONES 32
@@ -46,6 +54,15 @@ struct Frame {
 
 extern Frame zoneFrames[MAX_ZONES];   // one per plant, from the last geometry upload
 
+// What a text effect shows. Only needed while fxPrepare runs (it keeps what it needs).
+struct FxText {
+  const char *text;      // UTF-8; "" = the default ("Merry Christmas"; a countdown's message when it ends)
+  uint32_t target;       // countdown: wall-clock seconds to count down to (0: next Christmas, UTC)
+  int16_t  box[4];       // the picture's extent: across min/max, up min/max (see fxPictureXY), measured by
+                         // the sender over every LED that shares the picture; box[0] > box[1]: not given
+  uint64_t wallMs;       // countdown: the wall clock now
+};
+
 // What to show: one effect with its settings.
 struct FxParams {
   uint8_t  fx, pal, bri, scl;
@@ -53,6 +70,15 @@ struct FxParams {
   uint32_t c1, c2;   // 0xRRGGBB
   int16_t  dx, dy, dz;   // direction of travel (unit vector, 4096 == 1) for moving effects
   uint8_t  hasDir;       // 0: each effect's own default direction
+  const FxText *tx;      // text effects: what to write (null: not given, so the server streams it)
+};
+
+// How a text picture is fitted to its LEDs (fxTextBox).
+struct TextFit {
+  int32_t  size8;          // picture units per font pixel, x256
+  int32_t  a0, amid2, bmid2;   // left edge; middle across and up, doubled
+  uint8_t  still;          // a countdown that fits: centred, not scrolling
+  uint8_t  ok;
 };
 
 // Per-frame working values for one FxParams. Prepared once per frame, used for every LED.
@@ -74,6 +100,13 @@ struct FxCtx {
   int32_t  cfx, cfy, cfz;  // clouds: drift so far
   int32_t  rx, ry, rz;     // camera (2D effects): the picture's right and up, Q12 unit vectors
   int32_t  qx, qy, qz;
+  // text effects (Marquee, Countdown)
+  int8_t   textSlot;       // its letters (see effects.cpp); -1: no text given (use the online layer)
+  uint8_t  palIdx;         // the palette number (0: colour 1 only)
+  uint8_t  needBox;        // no box from the sender: the caller measures the LEDs and calls fxTextBox
+  uint32_t scroll8;        // columns scrolled, x256
+  uint32_t colorMs;        // ms / 40, for the palette colouring
+  TextFit  fit;
 };
 
 inline uint16_t fxRateFromSpeed(uint8_t spd) { return (uint16_t)((spd + 1) * 32); }
@@ -81,3 +114,13 @@ inline uint16_t fxRateFromSpeed(uint8_t spd) { return (uint16_t)((spd + 1) * 32)
 void     fxInit();
 void     fxPrepare(FxCtx &c, const FxParams &p, uint64_t ms);   // ms: time since the effect's phase zero
 uint32_t fxPixel(const FxCtx &c, const Geo &g, uint32_t globalIdx); // returns 0xRRGGBB
+
+// Text effects: true when this context draws text itself (else the LEDs show the online layer).
+inline bool fxDrawsText(const FxCtx &c) { return fxIsText(c.fx) && c.textSlot >= 0; }
+inline bool fxUsesLayer(const FxCtx &c) { return fxIsOnline(c.fx) && !fxDrawsText(c); }
+// An LED's place in a 2D picture (across, up), from its yard position, for measuring a picture's box.
+void     fxPictureXY(const FxCtx &c, const Geo &g, int32_t &a, int32_t &b);
+// Fits the text to a picture box (a0 <= a1, b0 <= b1); `f` is usually c.fit.
+void     fxTextBox(const FxCtx &c, TextFit &f, int32_t a0, int32_t a1, int32_t b0, int32_t b1);
+// One LED of a text picture: its colour, and whether it is part of a letter.
+uint32_t fxTextPixel(const FxCtx &c, const TextFit &f, const Geo &g, bool &lit);

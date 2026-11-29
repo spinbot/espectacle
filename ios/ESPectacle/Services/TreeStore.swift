@@ -100,7 +100,7 @@ final class TreeStore: ObservableObject {
         let strings = info.strings.map { LEDString(pin: $0.pin, count: $0.count, order: $0.order) }
         data.controllers.append(Controller(id: info.id, name: info.name, host: h,
                                            strings: strings, maxMilliamps: info.maxMilliamps ?? 2000))
-        try? await DeviceClient(host: h).setState(data.state)
+        try? await DeviceClient(host: h).setState(data.state, extras: textExtras(data.state))
     }
 
     func removeController(_ c: Controller) {
@@ -146,7 +146,7 @@ final class TreeStore: ObservableObject {
             if holdDark {
                 try? await DeviceClient(host: c.host).stopShow(dark: true)
             } else {
-                try? await DeviceClient(host: c.host).setState(data.state)
+                try? await DeviceClient(host: c.host).setState(data.state, extras: textExtras(data.state))
             }
         }
         // Without internet the controllers' clocks drift apart; nudge them now and then.
@@ -172,13 +172,14 @@ final class TreeStore: ObservableObject {
 
     func pushState() async {
         let state = data.state
+        let extras = textExtras(state)
         onLiveState?(state)
         let list = data.controllers
         var failures = 0
         await withTaskGroup(of: Bool.self) { group in
             for c in list {
                 group.addTask {
-                    do { try await DeviceClient(host: c.host).setState(state); return true }
+                    do { try await DeviceClient(host: c.host).setState(state, extras: extras); return true }
                     catch { return false }
                 }
             }
@@ -478,17 +479,54 @@ final class TreeStore: ObservableObject {
     /// like use the LED's place on its own plant. Each LED also carries its plant's zone for shows.
     /// With `onlyIfChanged`, controllers that already hold this exact geometry are skipped.
     func uploadLayout(onlyIfChanged: Bool = false) async throws {
-        let placed = controllerSpace(placedLEDs())
         var errors: [String] = []
+        guard let g = controllerGeometry() else {
+            for c in data.controllers { try? await DeviceClient(host: c.host).clearPositions() }
+            return
+        }
+        let geo = g.geo, zoneFrames = g.zoneFrames
+
+        for c in data.controllers {
+            guard let list = geo[c.id], !list.isEmpty else { continue }
+            let base = baseIndex(of: c.id)
+            var hash = FNV1a()
+            hash.add(base)
+            for g in list { for v in g { hash.add(v) } }
+            for v in zoneFrames { hash.add(v) }
+            let id = max(hash.value, 1)
+            if onlyIfChanged, online[c.id]?.geoId == id { continue }
+            do {
+                let legacy = online[c.id].map { !$0.supportsShows } ?? false
+                try await DeviceClient(host: c.host).uploadGeometry(list, baseIndex: base, id: id,
+                                                                     zoneFrames: zoneFrames, legacy: legacy)
+                online[c.id]?.geoId = id
+            } catch {
+                errors.append("\(c.name): \(error.localizedDescription)")
+            }
+        }
+        if !errors.isEmpty { throw APIError(message: errors.joined(separator: "\n")) }
+    }
+
+    /// For text effects (Marquee, Countdown): the text, countdown target and picture box the controllers
+    /// need to draw it themselves (firmware 1.15+; older firmware ignores them and the server streams it).
+    func textExtras(_ s: LightState) -> [String: Any]? {
+        guard TextPicture.isText(s.fx) else { return nil }
+        var out: [String: Any] = ["text": TextPicture.controllerText(s.text)]
+        if s.fx == 202 { out["target"] = Int64(s.target ?? TextPicture.nextChristmasMs()) }
+        if let g = controllerGeometry(), let box = TextPicture.box(g.geo, zones: nil, dir: s.dirVector) { out["box"] = box }
+        return out
+    }
+
+    /// Ready-to-use geometry for every controller's LEDs (eight integers each, see `Geo` in effects.h) and
+    /// each plant's box, as uploaded to the controllers; nil while nothing is mapped.
+    func controllerGeometry() -> (geo: [String: [[Int]]], zoneFrames: [Int])? {
+        let placed = controllerSpace(placedLEDs())
 
         // Zone of every LED: its plant's position in the list (LEDs on no plant use the "other" zone).
         let plantIndex = Dictionary(data.plants.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
         let owners = ledOwners()
 
-        guard let yard = yardScale(placed) else {
-            for c in data.controllers { try? await DeviceClient(host: c.host).clearPositions() }
-            return
-        }
+        guard let yard = yardScale(placed) else { return nil }
         let centre = yard.centre
         let maxDist = max(placed.map { simd_distance($0.yard, centre) }.max() ?? 0, 0.05)
 
@@ -532,26 +570,7 @@ final class TreeStore: ObservableObject {
                 zone,
             ]
         }
-
-        for c in data.controllers {
-            guard let list = geo[c.id], !list.isEmpty else { continue }
-            let base = baseIndex(of: c.id)
-            var hash = FNV1a()
-            hash.add(base)
-            for g in list { for v in g { hash.add(v) } }
-            for v in zoneFrames { hash.add(v) }
-            let id = max(hash.value, 1)
-            if onlyIfChanged, online[c.id]?.geoId == id { continue }
-            do {
-                let legacy = online[c.id].map { !$0.supportsShows } ?? false
-                try await DeviceClient(host: c.host).uploadGeometry(list, baseIndex: base, id: id,
-                                                                     zoneFrames: zoneFrames, legacy: legacy)
-                online[c.id]?.geoId = id
-            } catch {
-                errors.append("\(c.name): \(error.localizedDescription)")
-            }
-        }
-        if !errors.isEmpty { throw APIError(message: errors.joined(separator: "\n")) }
+        return (geo, zoneFrames)
     }
 }
 

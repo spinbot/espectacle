@@ -13,10 +13,25 @@ interface FxExports {
   geo_size(): number;
   render(n: number, fx: number, pal: number, bri: number, scl: number, rate: number,
          c1: number, c2: number, ms: number, base: number, mode: number,
-         hasDir: number, dx: number, dy: number, dz: number): void;
+         hasDir: number, dx: number, dy: number, dz: number,
+         text: number, target: number, a0: number, a1: number, b0: number, b1: number): void;
   zone_in_ptr(): number;
   zone_ms_ptr(): number;
   render_zones(n: number, base: number): void;
+  texts_ptr(): number;
+  text_bytes(): number;
+  set_wall(ms: number): void;
+}
+
+const ZONE_INTS = 26;
+const NO_BOX = [1, 0, 1, 0];
+const utf8 = new TextEncoder();
+
+/** A text effect (Marquee, Countdown) as the controllers draw it (firmware 1.15+). */
+export interface FxText {
+  text: string;                     // as controllerText() gives it
+  target?: number;                  // countdown: wall-clock seconds
+  box?: number[] | null;            // the picture's extent (shared/textfx.ts pictureBox); null: measured here
 }
 
 /** What the WebAssembly module imports (maths the firmware's C library would provide). */
@@ -30,11 +45,13 @@ export interface ZoneFrame {
   zone: number; fx: number; pal: number; bri: number; scl: number; rate: number; c1: number; c2: number;
   mode: number; group: number[]; ms: number;
   dir?: number[] | null;   // direction of travel, 4096 == 1 (null: the effect's default)
+  text?: FxText | null;
 }
 
 export interface FxParams {
   fx: number; pal: number; bri: number; scl: number; rate: number; c1: number; c2: number;
   dir?: number[] | null;
+  text?: FxText | null;
 }
 
 export class Effects {
@@ -54,6 +71,21 @@ export class Effects {
 
 
   get maxLEDs() { return this.e.max_leds(); }
+
+  /** The wall clock for countdowns (ms). */
+  setWall(ms: number) { this.e.set_wall(ms); }
+
+  /** Writes texts into the module's slots; returns 1 + slot for each. */
+  private writeTexts(list: string[]): number[] {
+    const size = this.e.text_bytes(), base = this.e.texts_ptr();
+    const mem = new Uint8Array(this.e.memory.buffer);
+    return list.slice(0, 64).map((t, i) => {
+      const bytes = utf8.encode(t).subarray(0, size - 1);
+      mem.set(bytes, base + i * size);
+      mem[base + i * size + bytes.length] = 0;
+      return i + 1;
+    });
+  }
 
   /** Plant boxes, seven values per zone (from the layout). */
   setZoneFrames(frames: number[]) {
@@ -79,14 +111,18 @@ export class Effects {
 
   /** Sets what each zone shows for the next renderZones calls (zones not listed are dark). */
   setZones(zones: ZoneFrame[]) {
-    const ints = new Int32Array(this.e.memory.buffer, this.e.zone_in_ptr(), 32 * 20);
+    const list = [...new Set(zones.filter(z => z.text).map(z => z.text!.text))];
+    const slots = this.writeTexts(list);
+    const slot = new Map(list.map((t, i) => [t, slots[i]]));
+    const ints = new Int32Array(this.e.memory.buffer, this.e.zone_in_ptr(), 32 * ZONE_INTS);
     const ms = new Float64Array(this.e.memory.buffer, this.e.zone_ms_ptr(), 32);
     ints.fill(0);
     for (const z of zones) {
       if (z.zone < 0 || z.zone >= 32) continue;
-      const d = z.dir;
+      const d = z.dir, t = z.text;
       ints.set([1, z.fx, z.pal, z.bri, z.scl, z.rate, z.c1 | 0, z.c2 | 0, z.mode, ...z.group.slice(0, 7),
-                d ? 1 : 0, d ? d[0] : 0, d ? d[1] : 0, d ? d[2] : 0], z.zone * 20);
+                d ? 1 : 0, d ? d[0] : 0, d ? d[1] : 0, d ? d[2] : 0,
+                t ? slot.get(t.text) ?? 0 : 0, ...(t?.box ?? NO_BOX), t?.target ?? 0], z.zone * ZONE_INTS);
       ms[z.zone] = z.ms;
     }
   }
@@ -103,8 +139,11 @@ export class Effects {
   render(packedGeo: Uint8Array, p: FxParams, ms: number, base: number, mode = FRAME_YARD): Uint8Array {
     const n = Math.min(packedGeo.length / 16, this.maxLEDs);
     new Uint8Array(this.e.memory.buffer, this.e.geo_ptr(), n * 16).set(packedGeo.subarray(0, n * 16));
+    const t = p.text, box = t?.box ?? NO_BOX;
+    const slot = t ? this.writeTexts([t.text])[0] : 0;
     this.e.render(n, p.fx, p.pal, p.bri, p.scl, p.rate, p.c1 >>> 0, p.c2 >>> 0, ms, base, mode,
-                  p.dir ? 1 : 0, p.dir ? p.dir[0] : 0, p.dir ? p.dir[1] : 0, p.dir ? p.dir[2] : 0);
+                  p.dir ? 1 : 0, p.dir ? p.dir[0] : 0, p.dir ? p.dir[1] : 0, p.dir ? p.dir[2] : 0,
+                  slot, t?.target ?? 0, box[0], box[1], box[2], box[3]);
     return new Uint8Array(this.e.memory.buffer, this.e.out_ptr(), n * 3);
   }
 }

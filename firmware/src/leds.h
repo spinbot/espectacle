@@ -16,6 +16,14 @@ bool     scanSolo(int string, int index, uint8_t value);   // index < 0 = all of
 
 void     identifyStart();        // blink each string in its own colour for a few seconds
 
+// A message scrolling over everything on some plants (zones), even with the lights off, until a wall-clock
+// time (firmware 1.15+; older firmware gets it streamed by the server). Letters in `color` on a dark
+// background; other plants see through. boxes[z] as FxText.box (box[0] > box[1]: measure here).
+void     ledsMessage(const char *text, uint32_t color, uint8_t scale, uint64_t startMs, uint64_t untilMs,
+                     uint32_t zoneMask, const int16_t boxes[][4]);
+void     ledsMessageClear();
+bool     ledsMessageActive();
+
 // Real-time data from DDP (xLights): RGB, 3 bytes per LED in LED order. Shown immediately,
 // with the master brightness and current limit applied.
 void     ledsShowRealtime(const uint8_t *rgb);

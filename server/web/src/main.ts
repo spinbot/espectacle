@@ -9,6 +9,7 @@ import { dirPicker, onDirArrow, onLookThrough, showDirArrow } from './dirpicker.
 import { renderPlants } from './plants.js';
 import { LedEditor } from './ledit.js';
 import { OnlineFrame, lookSource } from '../../shared/onlineframe.js';
+import { controllerText, countdownTargetSec, isTextFx, pictureBox } from '../../shared/textfx.js';
 import { mediaPicker, previewFrames } from './mediapicker.js';
 import { renderSchedules, pollScheduleStatus } from './schedule.js';
 import { renderSettings } from './settings.js';
@@ -210,15 +211,20 @@ function tick(t: number) {
     lastFrame = t;
     const rgb = new Float32Array(ledCount * 3);
     const scale = look.on ? look.bri / 255 : 0;
-    const p = { fx: look.fx, pal: look.pal, bri: 255, scl: look.scl, rate: rateFromSpeed(look.spd), c1: look.c1, c2: look.c2, dir: lookDir() };
     const now = Date.now();                    // controllers animate from the shared wall clock too
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const p = { fx: look.fx, pal: look.pal, bri: 255, scl: look.scl, rate: rateFromSpeed(look.spd), c1: look.c1, c2: look.c2, dir: lookDir(),
+      // Marquee and Countdown, as the controllers draw them (firmware 1.15+)
+      text: isTextFx(look.fx) ? { text: controllerText(look.text), box: lookBox(), target: look.fx === 202 ? countdownTargetSec(look.target, now, tz) : 0 } : null };
+    fx.setWall(now);
     if (editor) {                              // show editor: every plant follows its track
       editor.tick();
       fx.setZones(editor.zonesNow());
     }
     const showScale = (data.state.bri ?? 255) / 255;
-    // Online effects (marquee, video) are drawn here as the server would draw them.
-    const ls = editor ? null : lookSource(look, now, Intl.DateTimeFormat().resolvedOptions().timeZone);
+    // Streamed effects (video) are drawn here as the server would draw them.
+    const lsAll = editor ? null : lookSource(look, now, tz);
+    const ls = lsAll && !isTextFx(lsAll.params.fx) ? lsAll : null;
     const sources = editor ? editor.onlineNow() : ls ? [ls] : [];
     const onl = sources.length ? online.render(sources, previewFrames) : null;
     const projecting = !!editor?.projecting;
@@ -282,6 +288,14 @@ function buildLookControls() {
   $('load-look').onclick = () => { look = { ...data.state }; syncLookControls(); };
 }
 
+/** The picture box of a text look over the whole yard (as the server sends it), kept per layout and direction. */
+let boxCache: { layout: Layout | null; dir: string; box: number[] | null } = { layout: null, dir: '', box: null };
+function lookBox() {
+  const d = lookDir(), key = String(d);
+  if (boxCache.layout !== layout || boxCache.dir !== key) boxCache = { layout, dir: key, box: pictureBox(layout, null, d) };
+  return boxCache.box;
+}
+
 /** The look's direction vector for the effect (null: the effect's default). */
 function lookDir() {
   return hasDirSetting(look.fx) && look.dirYaw != null && look.dirPitch != null ? dirVector(look.dirYaw, look.dirPitch) : null;
@@ -325,6 +339,7 @@ function syncLookControls(keepDirPicker = false) {
   if (document.activeElement !== $('look-target')) $<HTMLInputElement>('look-target').value = look.target ? toLocalInput(look.target) : '';
   if ($<HTMLInputElement>('look-text').value !== (look.text ?? '')) $<HTMLInputElement>('look-text').value = look.text ?? '';
   $('online-note').hidden = !e.online;
+  $('text-note').hidden = !e.textFx;
   const mediaRow = $('media-row');
   if (e.usesMedia && mediaRow.dataset.fx !== String(look.fx)) {
     mediaRow.dataset.fx = String(look.fx);

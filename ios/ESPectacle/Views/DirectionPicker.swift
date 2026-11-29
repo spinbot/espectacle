@@ -99,8 +99,10 @@ struct OnlineEffectSection: View {
         } header: {
             Text(effect.usesTarget ? "Countdown" : effect.usesText ? "Text" : "Video")
         } footer: {
-            if !sync.enabled {
-                Text("Online effects are drawn by your ESPectacle server. Turn on server sync (Controllers → Server) to use them.")
+            if effect.usesText {
+                Text("Controllers with firmware 1.15 or later draw the text themselves. Older firmware needs your ESPectacle server (server sync in Controllers → Server), which streams it.")
+            } else if !sync.enabled {
+                Text("Video is drawn by your ESPectacle server. Turn on server sync (Controllers → Server) to use it.")
                     .foregroundStyle(.orange)
             } else {
                 Text(effect.usesMedia

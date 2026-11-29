@@ -21,6 +21,7 @@ final class ShowPlayer: ObservableObject {
     private var offsets: [String: Double] = [:]               // controller id -> clock offset (ms)
     private var resyncTask: Task<Void, Never>?
     private var currentShowID: UInt32 = 0
+    private var currentShowIDs: [String: UInt32] = [:]   // per controller (text-drawing ones get their own version)
     private var currentLatency: Double = 0                    // seconds the lights run behind the scheduled audio
 
     private static let leadIn = 0.35                          // seconds between pressing play and it starting
@@ -181,22 +182,33 @@ final class ShowPlayer: ObservableObject {
             throw APIError(message: "\(old.name) needs firmware 1.7 or later for the 2D camera effects.")
         }
         let ints = segments.map { $0.ints(withDirection: withDir) }
+        // Controllers with firmware 1.15+ draw text clips themselves: they get the text version.
+        let textUp = ShowCompiler.textUpload(segments, geo: store.controllerGeometry()?.geo)
+        var ids: [String: UInt32] = [:]
+        for c in controllers {
+            ids[c.id] = textUp != nil && store.online[c.id]?.supportsText == true ? textUp!.id : id
+        }
 
         var failures: [String] = []
         await withTaskGroup(of: String?.self) { group in
             for c in controllers {
-                let loaded = store.online[c.id]?.showId == id
+                let cid = ids[c.id] ?? id
+                let useText = textUp != nil && cid == textUp!.id
+                let rows = useText ? textUp!.ints : ints
+                let texts = useText ? textUp!.texts : nil
+                let loaded = store.online[c.id]?.showId == cid
                 group.addTask {
                     if loaded { return nil }
-                    do { try await DeviceClient(host: c.host).uploadShow(ints, id: id); return nil }
+                    do { try await DeviceClient(host: c.host).uploadShow(rows, id: cid, texts: texts); return nil }
                     catch { return "\(c.name): \(error.localizedDescription)" }
                 }
             }
             for await f in group { if let f { failures.append(f) } }
         }
         if !failures.isEmpty { throw APIError(message: failures.joined(separator: "\n")) }
-        for c in controllers { store.online[c.id]?.showId = id }
+        for c in controllers { store.online[c.id]?.showId = ids[c.id] ?? id }
         currentShowID = id
+        currentShowIDs = ids
 
         // Measure each controller's clock against ours (a controller may have restarted).
         if measureClocks || controllers.contains(where: { offsets[$0.id] == nil }) {
@@ -218,8 +230,9 @@ final class ShowPlayer: ObservableObject {
             for c in controllers {
                 guard let off = offsets[c.id] else { continue }
                 let start = Int64(((zeroUptime + latency) * 1000 + off).rounded())
+                let cid = currentShowIDs[c.id] ?? id
                 group.addTask {
-                    do { try await DeviceClient(host: c.host).playShow(id: id, startUptimeMs: start); return nil }
+                    do { try await DeviceClient(host: c.host).playShow(id: cid, startUptimeMs: start); return nil }
                     catch { return "\(c.name): \(error.localizedDescription)" }
                 }
             }

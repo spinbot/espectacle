@@ -12,8 +12,31 @@ static uint32_t lengthMs = 0;
 static uint16_t zoneFirst[MAX_ZONES], zoneEnd[MAX_ZONES], cursor[MAX_ZONES];
 static int64_t  lastT = -1;
 static bool     blackout = false;
+static char    *texts[SHOW_TEXTS];       // a show's texts (text effects), each its own allocation
+static uint8_t  nTexts = 0;
+static const char EMPTY[] = "";
+
+static void clearTexts() {
+  for (uint8_t i = 0; i < nTexts; i++) free(texts[i]);
+  nTexts = 0;
+}
+
+bool showAddText(const char *t) {
+  if (nTexts >= SHOW_TEXTS) return false;
+  size_t n = 0;
+  while (t[n] && n < TEXT_MAX * 4) n++;    // at most TEXT_MAX characters are drawn anyway
+  char *c = (char *)heap_caps_malloc(n + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (!c) c = (char *)malloc(n + 1);
+  if (!c) return false;
+  memcpy(c, t, n);
+  c[n] = 0;
+  texts[nTexts++] = c;
+  return true;
+}
+uint8_t showTextCount() { return nTexts; }
 
 void showClear() {
+  clearTexts();
   free(segs);
   segs = nullptr;
   count = received = 0;
@@ -48,6 +71,7 @@ bool showBegin(uint32_t newId, uint16_t n) {
 bool showAdd(uint16_t idx, const ShowSeg &s) {
   if (!segs || idx >= count || idx != received) return false;   // chunks must arrive in order
   if (s.zone >= MAX_ZONES || s.t1 <= s.t0 || s.p0 > s.t0) return false;
+  if (s.text > nTexts) return false;
   if (idx > 0) {
     const ShowSeg &p = segs[idx - 1];
     // Sorted by zone, then time, without overlaps inside a zone.
@@ -103,7 +127,15 @@ bool showFrame(uint64_t upMs, FxCtx *ctx) {
     while (k < zoneEnd[z] && (int64_t)segs[k].t1 <= t) k++;
     if (k >= zoneEnd[z] || (int64_t)segs[k].t0 > t) continue;   // gap
     const ShowSeg &s = segs[k];
-    FxParams p = {s.fx, s.pal, s.bri, s.scl, s.rate, s.c1, s.c2, s.dx, s.dy, s.dz, s.hasDir};
+    FxParams p = {s.fx, s.pal, s.bri, s.scl, s.rate, s.c1, s.c2, s.dx, s.dy, s.dz, s.hasDir, nullptr};
+    FxText tx;
+    if (s.text && fxIsText(s.fx)) {
+      tx.text = s.text <= nTexts ? texts[s.text - 1] : EMPTY;
+      tx.target = s.target;
+      for (int i = 0; i < 4; i++) tx.box[i] = s.box[i];
+      tx.wallMs = nowMs();
+      p.tx = &tx;
+    }
     fxPrepare(ctx[z], p, (uint64_t)(t - s.p0));  // each clip starts its animation from phase 0
     ctx[z].frameMode = s.frameMode;
     ctx[z].group = s.group;

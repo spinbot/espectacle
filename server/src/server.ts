@@ -38,7 +38,7 @@ const webDir = path.resolve(here, '../web/public');
 
 const storage = new Storage(dataDir);
 const auth = new Auth(env('PASSWORD') || addonOptions.password || undefined, dataDir);
-const controllers = new Controllers(() => storage.get().data);
+const controllers = new Controllers(() => storage.get().data, () => timeZone());
 const media = new Media(path.join(dataDir, 'media'));
 const settings = new Settings(dataDir);
 const firmware = new Firmware(path.join(dataDir, 'firmware'));
@@ -52,7 +52,7 @@ builder.onDone = job => {
   if (c) firmware.push(c.id, c.host, job.firmware, controllers.status.get(c.id)).catch(e => console.error('update after build:', e.message));
 };
 const timeZone = () => settings.get().timeZone !== 'UTC' ? settings.get().timeZone : storage.get().data.schedule?.timeZone ?? 'UTC';
-const streamer = new Streamer(() => storage.get().data, media, timeZone);
+const streamer = new Streamer(() => storage.get().data, media, timeZone, controllers);
 const scheduler = new Scheduler(() => storage.get().data, controllers, streamer);
 const actions = new Actions(storage, controllers, scheduler, streamer, settings, () => announce());
 const homeAssistant = new HomeAssistant(settings, actions);
@@ -207,7 +207,7 @@ export function makeApp() {
       await storage.put(data, env.revision, true);
       announce();
       found.delete(info.id);
-      if (!known) void request(host, 'POST', '/api/state', { ...data.state, t: Date.now() }).catch(() => {});
+      if (!known) void request(host, 'POST', '/api/state', controllers.stateBody(data.state)).catch(() => {});
       scheduler.syncGeometry();
       res.json({ ok: true, id: info.id, updated: !!known });
     } catch (e) { res.status(502).json({ error: `${host}: ${controllerError(e)}` }); }
@@ -407,7 +407,8 @@ export function makeApp() {
   });
   app.get('/api/online/status', (_req, res) => { res.json(streamer.status()); });
   // The app (or anyone) tells the server the look it just set on the lights, so online looks stream.
-  app.post('/api/lights/live', express.json(), (req, res) => { streamer.setLive(req.body as LightState); res.json({ ok: true }); });
+  // The app tells the server the look it just sent to the lights (it may not include text: stream text to all).
+  app.post('/api/lights/live', express.json(), (req, res) => { streamer.setLive(req.body as LightState, false); res.json({ ok: true }); });
   // A show was started on the controllers (show time 0 = wall-clock ms `start`): stream its online clips.
   app.post('/api/online/show', express.json(), (req, res) => {
     const ok = streamer.playShowById(String(req.body?.id ?? ''), Number(req.body?.start ?? Date.now()));

@@ -2,7 +2,7 @@
 #pragma once
 #include <Arduino.h>
 
-#define FW_VERSION   "1.14.1"
+#define FW_VERSION   "1.15.0"
 #define MAX_STRINGS  4
 #define MAX_LEDS     1500
 #ifndef DEFAULT_LED_PIN
@@ -22,6 +22,8 @@ struct Config {
   uint16_t  maxMilliamps;   // 0 = no limit
 };
 
+#define STATE_TEXT_BYTES 257          // 64 characters of UTF-8 (TEXT_MAX in effects.h)
+
 struct State {
   bool     on;
   uint8_t  fx;    // effect id
@@ -33,6 +35,12 @@ struct State {
   uint32_t c2;
   bool     hasDir;          // direction of travel for moving effects (else each effect's default)
   int16_t  dx, dy, dz;      // unit vector, 4096 == 1
+  // Text effects (Marquee, Countdown; firmware 1.15+). Without text from the sender (an older app) the
+  // server streams the effect, as before.
+  bool     hasText;
+  char     text[STATE_TEXT_BYTES];   // UTF-8
+  uint32_t target;          // countdown: wall-clock seconds (0: next Christmas)
+  int16_t  box[4];          // the picture's extent, measured by the sender (box[0] > box[1]: not given)
 };
 
 extern Config cfg;

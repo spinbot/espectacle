@@ -1,6 +1,9 @@
 // Streams the online effects (marquee, video...) to the controllers' online layer with DDP (destination
 // 2, see firmware/src/ddp.cpp), about 30 times a second, while the normal look or a playing show uses
 // one. The controllers only show the layer on LEDs whose current effect is an online one.
+// Firmware 1.15+ draws Marquee, Countdown and messages itself when the server gave it the text (looks
+// and shows sent by the server; see Controllers.stateBody and the scheduler), so those controllers only
+// get video streamed. Text from an older app (no text in its looks) is still streamed to everyone.
 import dgram from 'dgram';
 import { env } from './env.js';
 import type { AppData, LightState } from '../shared/project.js';
@@ -10,6 +13,8 @@ import { fxInfo } from '../shared/catalog.js';
 import { FX_MARQUEE, isOnlineFx } from '../shared/online.js';
 import { OnlineFrame, lookSource, showSources, type OnlineSource } from '../shared/onlineframe.js';
 import type { Media } from './media.js';
+import { request, layoutOf, type Controllers } from './controllers.js';
+import { controllerText, isTextFx, pictureBox } from '../shared/textfx.js';
 
 const DDP_PORT = 4048;
 const FPS = 30;
@@ -20,12 +25,19 @@ export class Streamer {
   private socket = dgram.createSocket('udp4');
   private layoutFor?: AppData;
   private live: LightState | null = null;
-  private show: { show: Show; t0: number; segs: Segment[]; data?: AppData } | null = null;
+  private liveFromServer = false;         // sent to the controllers by this server, with its text (unknown at start)
+  // textOnDevice: controllers that draw the show's text clips themselves (null: stream them to all)
+  private show: { show: Show; t0: number; segs: Segment[]; data?: AppData; textOnDevice: Set<string> | null } | null = null;
+  private msgOnDevice = new Set<string>();   // controllers showing the message themselves
   private seq = 0;
   private timer?: NodeJS.Timeout;
   private msg: { text: string; until: number; color: number; scale: number; plants: string[]; started: number } | null = null;
 
-  constructor(private project: () => AppData, private media: Media, private timeZone: () => string = () => 'UTC') {}
+  constructor(private project: () => AppData, private media: Media, private timeZone: () => string = () => 'UTC',
+              private controllers?: Controllers) {}
+
+  /** The time zone countdowns use. */
+  zone() { return this.timeZone(); }
 
   /**
    * Shows a message over everything (even with the lights off) on some plants for a while: scrolling
@@ -35,9 +47,30 @@ export class Streamer {
   showMessage(text: string, seconds: number, color: number, plants: string[], scale = 128) {
     const now = Date.now();
     this.msg = text.trim() ? { text: text.trim(), until: now + Math.max(1, seconds) * 1000, color, scale, plants, started: now } : null;
+    if (!this.msg) { this.clearMessage(); return; }
+    // Firmware 1.15+: one request each, and they draw it (every plant its own picture, from the street).
+    const data = this.project(), layout = layoutOf(data);
+    const zones = this.msgZones(data).map(z => [z, ...(pictureBox(layout, [z], null) ?? [])]);
+    const body = { text: controllerText(this.msg.text), color, scale, start: now, until: this.msg.until, zones };
+    this.msgOnDevice = new Set(data.controllers.filter(c => this.controllers?.drawsText(c.id)).map(c => c.id));
+    for (const c of data.controllers) {
+      if (this.msgOnDevice.has(c.id)) request(c.host, 'POST', '/api/message', body).catch(() => this.msgOnDevice.delete(c.id));
+    }
   }
 
-  clearMessage() { this.msg = null; }
+  clearMessage() {
+    this.msg = null;
+    const data = this.project();
+    for (const c of data.controllers) if (this.msgOnDevice.has(c.id)) request(c.host, 'DELETE', '/api/message').catch(() => {});
+    this.msgOnDevice.clear();
+  }
+
+  /** The zones (plants) a message shows on: its plants, or every plant. */
+  private msgZones(data: AppData): number[] {
+    const index = new Map(data.plants.map((p, i) => [p.id, i]));
+    const ids = this.msg!.plants.length ? this.msg!.plants.filter(id => index.has(id)) : data.plants.map(p => p.id);
+    return ids.map(id => zoneOfPlantAt(index.get(id)!));
+  }
 
   get message() { return this.msg && this.msg.until > Date.now() ? { text: this.msg.text, until: this.msg.until } : null; }
 
@@ -50,12 +83,18 @@ export class Streamer {
 
   stop() { clearInterval(this.timer); }
 
-  /** The normal look shown on the lights (website "show on the real lights", or the app). */
-  setLive(state: LightState) { this.live = state; }
+  /**
+   * The normal look shown on the lights. `fromServer`: this server sent it to the controllers (with the
+   * text, so firmware 1.15+ draws text effects itself); false when the app sent it (it may not include the text).
+   */
+  setLive(state: LightState, fromServer = true) { this.live = state; this.liveFromServer = fromServer; }
 
-  /** A show started at wall-clock `t0` (ms) on the controllers: stream its online clips. */
-  playShow(show: Show, t0: number) {
-    this.show = { show: normaliseShow(show), t0, segs: [] };
+  /**
+   * A show started at wall-clock `t0` (ms) on the controllers: stream its online clips. `textOnDevice`:
+   * controllers that draw its text clips themselves (none given: stream text to every controller).
+   */
+  playShow(show: Show, t0: number, textOnDevice?: Set<string>) {
+    this.show = { show: normaliseShow(show), t0, segs: [], textOnDevice: textOnDevice ?? null };
   }
 
   /** By id from the project (the app tells the server when it plays a show). */
@@ -116,8 +155,16 @@ export class Streamer {
       this.layoutFor = data;
     }
     if (sources.length) {
-      const { rgb } = this.frame.render(sources, name => this.media.peek(name));
-      data.controllers.forEach((c, ci) => { const buf = rgb[ci]; if (buf) this.send(c.host, buf, 2); });
+      // Controllers that draw text effects themselves only need the rest (video).
+      const own = (id: string) => this.show ? !!this.show.textOnDevice?.has(id) : this.liveFromServer && !!this.controllers?.drawsText(id);
+      const hasText = sources.some(s => isTextFx(s.params.fx));
+      const all = data.controllers.some(c => !hasText || !own(c.id)) ? this.frame.render(sources, name => this.media.peek(name)).rgb : null;
+      const rest = sources.filter(s => !isTextFx(s.params.fx));
+      const noText = hasText && rest.length && data.controllers.some(c => own(c.id)) ? this.frame.render(rest, name => this.media.peek(name)).rgb : null;
+      data.controllers.forEach((c, ci) => {
+        const buf = hasText && own(c.id) ? noText?.[ci] : all?.[ci];
+        if (buf) this.send(c.host, buf, 2);
+      });
     }
     if (this.msg) {
       // The message's plants, each with its own picture (from the street); the rest see-through.
@@ -131,7 +178,7 @@ export class Streamer {
       const { rgb, mask } = this.frame.render(srcs, () => null);
       data.controllers.forEach((c, ci) => {
         const buf = rgb[ci], m = mask[ci];
-        if (!buf || !m) return;
+        if (!buf || !m || this.msgOnDevice.has(c.id)) return;      // it draws the message itself
         for (let i = 0; i < m.length; i++) {
           if (m[i] && !(buf[i * 3] | buf[i * 3 + 1] | buf[i * 3 + 2])) buf.fill(1, i * 3, i * 3 + 3);   // dark, not see-through
         }

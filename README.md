@@ -246,7 +246,7 @@ built-in effects and shows (with the app's brightness and current limit still ap
 |---|---|---|
 | GET | `/api/info` | Identity, strings, state, WiFi status |
 | POST | `/api/config` | `{name, maxMilliamps, strings:[{pin,count,order}]}` |
-| GET/POST | `/api/state` | `{on, fx, pal, bri, spd, scl, c1, c2, dir, t}` – any subset; `t` = epoch ms; `dir` = `[dx,dy,dz]` direction of travel for moving effects (unit vector, 4096 = 1; +X right, +Y up, +Z towards the street) or `null` for the effect's default |
+| GET/POST | `/api/state` | `{on, fx, pal, bri, spd, scl, c1, c2, dir, t}` – any subset; `t` = epoch ms; `dir` = `[dx,dy,dz]` direction of travel for moving effects (unit vector, 4096 = 1; +X right, +Y up, +Z towards the street) or `null` for the effect's default. Text effects (firmware 1.15+): `text`, `target` (countdown, epoch ms) and `box` `[across min, across max, up min, up max]`, the picture's extent over every LED that shares it (see `server/shared/textfx.ts`); without `text` the server streams the effect |
 | POST | `/api/sync` | `{t}` – set the clock when NTP is unavailable |
 | POST | `/api/scan?on=1\|0` | Enter/leave scan mode (all dark) |
 | POST | `/api/solo?s=&i=&v=` | Light one LED (`i=-1` all off); replies after the LED has changed |
@@ -256,7 +256,8 @@ built-in effects and shows (with the app's brightness and current limit still ap
 | POST | `/api/wifi` | `{ssid, pass}` then restart |
 | POST | `/api/identify`, `/api/reboot` | |
 | GET | `/api/time` | `{up}` – uptime clock (ms) used to line shows up with the music |
-| GET/POST | `/api/show?offset=&total=&id=[&final=1]` | Upload `{s:[zone,t0,t1,p0,fx,pal,bri,scl,rate,c1,c2,mode,cx,cy,cz,half,ymin,height,radius,…]}` – 19 integers per segment (or 23 with `&per=23`: then `hasDir,dx,dy,dz`), sorted by zone then time; `mode` 1 = each prop on its own, 2 = the group box that follows treated as one prop |
+| GET/POST | `/api/show?offset=&total=&id=[&final=1]` | Upload `{s:[zone,t0,t1,p0,fx,pal,bri,scl,rate,c1,c2,mode,cx,cy,cz,half,ymin,height,radius,…]}` – 19 integers per segment (or 23 with `&per=23`: then `hasDir,dx,dy,dz`; or 29 with `&per=29`, firmware 1.15+: then also text number (1 + its index in `t`, 0 = none), picture box (4) and countdown target (epoch seconds)), sorted by zone then time; `mode` 1 = each prop on its own, 2 = the group box that follows treated as one prop. With 29, the first chunk also carries `t: [texts]` |
+| POST/DELETE | `/api/message` | Firmware 1.15+: `{text, color, scale, start, until, zones:[[zone, a0, a1, b0, b1],…]}` scrolls a message over those props (start/until epoch ms; the box per prop as in `/api/state`); DELETE clears it |
 | POST | `/api/show/play`, `/api/show/stop[?dark=1]` | `{id, start}` – start = controller uptime (ms) at show time 0; `dark=1` keeps every LED off until the next play or look change |
 
 Controllers advertise `_espectacle._tcp` over mDNS (and `_treelights._tcp`, for app versions from before the rename). Their network name comes from the controller's name (firmware 1.13+): "Front Tree" is `front-tree.local` and registers as `front-tree` with the router's DHCP (letters, digits and dashes; an empty name falls back to `espectacle-xxxxxx`). Renaming takes effect on `.local` straight away and in the router's DNS after the controller restarts.
@@ -271,19 +272,29 @@ Palettes (`pal`): 0 Custom (c1/c2), 1 Rainbow, 2 Christmas, 3 Ice, 4 Fire, 5 Can
 `firmware/src/effects.cpp` (integer maths only – the S2 has no FPU) and an entry in
 `ios/ESPectacle/Model/EffectCatalog.swift` and `server/shared/catalog.ts` (then `npm run build:wasm`).
 
-## Online effects (Marquee, Video)
+## Text and video effects (Marquee, Countdown, Video)
 
-Effects 200+ are drawn by the server rather than the controllers and streamed to them about 30 times a
-second with DDP to destination 2 (the "online layer", firmware 1.8+). The controllers keep running the
-look or show; LEDs whose current effect is an online one show the layer (dark if nothing has arrived in
-the last second). So they work in the normal look, in shows played by the app (it tells the server
-when show time 0 is: `POST /api/online/show {id, start}` / `POST /api/online/stop`) and in schedules,
-but only while the server is running. Like the 2D effects they draw a flat picture seen from the camera,
-using the LEDs' exact positions, so a matrix panel shows crisp text.
+Effects 200+ draw a flat picture seen from the camera, like the 2D effects.
 
-- **Marquee**: scrolling text (8-pixel font; fits a panel's height at the middle text size).
+- **Marquee**: scrolling text (8-pixel font; fits a panel's height at the middle text size; up to 64 characters).
+- **Countdown**: days to go, then hours:minutes:seconds on the last day, then your message (next
+  Christmas in the server's time zone unless you set a date).
 - **Video**: upload on the website (Look tab → Video → Upload); ffmpeg (in the Docker image) shrinks it
   to 64 px wide, 20 fps, first 2 minutes, looped. `GET/PUT/DELETE /api/media[/name]`.
+
+**Marquee and Countdown are drawn by the controllers** (firmware 1.15+), so they keep going without the
+server and over a slow link, in step across controllers because they run from the shared clock. Whoever
+sends the look or show (the server, the website, the app) also sends the text and the picture's box,
+measured over every LED that shares it, so a message spanning several controllers lines up. The website's
+preview runs the same firmware code. Home Assistant messages are drawn the same way.
+
+**Video**, and text for older firmware, is drawn by the server and streamed about 30 times a second with
+DDP to destination 2 (the "online layer", firmware 1.8+; messages to destination 3). LEDs whose current
+effect is streamed show the layer (dark if nothing has arrived in the last second). That works in the
+normal look, in shows played by the app (it tells the server when show time 0 is: `POST /api/online/show
+{id, start}` / `POST /api/online/stop`) and in schedules, but only while the server is running. The server
+streams text only to controllers that need it (older firmware, or looks and shows from an app that
+didn't include the text).
 
 The **Panel** prop type is an LED matrix (8×8, 16×16, 32×8, 8×32 or custom; LED spacing; panels
 across/down; first-LED corner, rows/columns, zigzag).
@@ -365,8 +376,8 @@ under `espectacle/…`; availability on `espectacle/status`; entity IDs start `e
 server removes those old entities when it connects, so update any automations, scripts or dashboards
 that used them.
 
-**Messages** scroll over everything on the chosen props (even with the lights off) for the set time, via
-the controllers' overlay (DDP destination 3, firmware 1.9+).
+**Messages** scroll over everything on the chosen props (even with the lights off) for the set time. Firmware
+1.15+ draws them itself; older firmware (1.9+) gets them streamed to its overlay (DDP destination 3).
 
 **REST** (same password as the app, `Authorization: Bearer <password>`): `GET /api/ha/state`,
 `POST /api/ha/look {on, bri, effect, rgb, pal, spd, scl, text, target}`, `POST /api/ha/message {text,

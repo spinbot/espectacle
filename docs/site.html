@@ -160,11 +160,11 @@ footer.bottom .wrap > :last-child { margin-left: auto; }
   <div class="wrap">
     <a class="mark" href="#top" aria-label="ESPectacle home"><b>ESP</b>ectacle</a>
     <nav class="links" aria-label="Sections">
-      <a href="#how" class="hide-sm">How it works</a>
-      <a href="#features" class="hide-sm">Features</a>
-      <a href="#hardware" class="hide-sm">Hardware</a>
-      <a href="#start">Get started</a>
-      <a class="btn small" href="https://github.com/spinbot/espectacle">GitHub</a>
+      <a href="#how" class="hide-sm" data-goatcounter-click="nav-how">How it works</a>
+      <a href="#features" class="hide-sm" data-goatcounter-click="nav-features">Features</a>
+      <a href="#hardware" class="hide-sm" data-goatcounter-click="nav-hardware">Hardware</a>
+      <a href="#start" data-goatcounter-click="nav-start">Get started</a>
+      <a class="btn small" href="https://github.com/spinbot/espectacle" data-goatcounter-click="nav-github">GitHub</a>
     </nav>
   </div>
 </header>
@@ -177,19 +177,19 @@ footer.bottom .wrap > :last-child { margin-left: auto; }
         <h1>Light the whole yard <em>in three dimensions.</em></h1>
         <p class="lede">ESPectacle finds every LED on your trees, eaves and props with your phone's camera (iPhone or Android), then plays effects that move through real space. A sweep crosses the yard, a spiral climbs the tree, and a message scrolls across the sign.</p>
         <div class="ctas">
-          <a class="btn primary" href="https://github.com/spinbot/espectacle">Get it on GitHub</a>
-          <a class="btn" href="demo/">Try the demo</a>
+          <a class="btn primary" href="https://github.com/spinbot/espectacle" data-goatcounter-click="hero-github">Get it on GitHub</a>
+          <a class="btn" href="demo/" data-goatcounter-click="hero-demo">Try the demo</a>
         </div>
       </div>
       <div class="stage">
         <canvas id="yard" width="960" height="720" aria-label="An animated 3D sketch of a decorated yard: a mega tree, an arch, path lights, a bush, the eaves and a scrolling sign, lit by the selected effect"></canvas>
         <div class="chips" role="group" aria-label="Effect">
-          <button class="chip" type="button" data-fx="spiral" aria-pressed="true">Spiral</button>
-          <button class="chip" type="button" data-fx="sweep" aria-pressed="false">Sweep</button>
-          <button class="chip" type="button" data-fx="rings" aria-pressed="false">Rings</button>
-          <button class="chip" type="button" data-fx="fire" aria-pressed="false">Fire</button>
-          <button class="chip" type="button" data-fx="twinkle" aria-pressed="false">Twinkle</button>
-          <button class="chip" type="button" data-fx="marquee" aria-pressed="false">Marquee</button>
+          <button class="chip" type="button" data-fx="spiral" data-goatcounter-click="hero-effect-spiral" aria-pressed="true">Spiral</button>
+          <button class="chip" type="button" data-fx="sweep" data-goatcounter-click="hero-effect-sweep" aria-pressed="false">Sweep</button>
+          <button class="chip" type="button" data-fx="rings" data-goatcounter-click="hero-effect-rings" aria-pressed="false">Rings</button>
+          <button class="chip" type="button" data-fx="fire" data-goatcounter-click="hero-effect-fire" aria-pressed="false">Fire</button>
+          <button class="chip" type="button" data-fx="twinkle" data-goatcounter-click="hero-effect-twinkle" aria-pressed="false">Twinkle</button>
+          <button class="chip" type="button" data-fx="marquee" data-goatcounter-click="hero-effect-marquee" aria-pressed="false">Marquee</button>
         </div>
         <p class="cap">A sketch of a small yard with 1,214 LEDs: a mega tree, an arch, path lights, a bush, the eaves and a 32 × 8 sign. Drag to turn it.</p>
       </div>
@@ -199,7 +199,7 @@ footer.bottom .wrap > :last-child { margin-left: auto; }
   <div class="specs">
     <div class="wrap">
       <dl>
-        <div><dt>27</dt><dd>effects: 24 on the controller, 3 streamed by the server</dd></div>
+        <div><dt>27</dt><dd>effects: 26 on the controller, video streamed by the server</dd></div>
         <div><dt>1,500</dt><dd>LEDs per controller, on up to 4 pins</dd></div>
         <div><dt>60 fps</dt><dd>all strings sent at once, 30 µs per LED</dd></div>
         <div><dt>3D</dt><dd>every LED placed in metres in your yard</dd></div>
@@ -291,7 +291,7 @@ footer.bottom .wrap > :last-child { margin-left: auto; }
         <h2>Plays well with the rest of your setup.</h2>
       </header>
       <div class="cards">
-        <article><span class="tag">Online effects</span><h3>Marquee, video and countdown</h3><p>Drawn by the server and streamed to the lights over DDP: scrolling text on panels, any video you upload, and a countdown to Christmas or a date you choose.</p></article>
+        <article><span class="tag">Text and video</span><h3>Marquee, countdown and video</h3><p>Scrolling text and a countdown to Christmas or a date you choose, drawn by the controllers themselves and lined up across all of them. Any video you upload is streamed to the lights by the server over DDP.</p></article>
         <article><span class="tag">Home Assistant</span><h3>A light, a show picker and more</h3><p>MQTT discovery adds a light with effects, a show selector, a schedules switch, a message box and a now-playing sensor. REST commands are there for scripts.</p></article>
         <article><span class="tag">xLights</span><h3>Sequence in xLights if you like</h3><p>Controllers take DDP on UDP 4048 straight from xLights, and the app exports your props as <code>.xmodel</code> custom models with their real 3D shapes.</p></article>
         <article><span class="tag">Messages</span><h3>Scroll a message across the yard</h3><p>Send text from Home Assistant or the website and it scrolls over the props you pick, even with the lights off, then everything goes back to what it was doing.</p></article>
@@ -306,7 +306,7 @@ footer.bottom .wrap > :last-child { margin-left: auto; }
       <header>
         <p class="eyebrow">Architecture</p>
         <h2>Three pieces, all on your network.</h2>
-        <p>The ESP32 controllers drive the LEDs and draw the effects. The server keeps the project and streams the online effects. The app maps the LEDs and runs everything from your pocket.</p>
+        <p>The ESP32 controllers drive the LEDs and draw the effects. The server keeps the project and streams video. The app maps the LEDs and runs everything from your pocket.</p>
       </header>
       <div class="diagram" role="img" aria-label="Diagram: the iPhone, iPad and Mac app (or the Android scanner) and a web browser both talk to the ESPectacle server running in Docker. The server talks to the ESP32 controllers over HTTP for looks, shows and firmware, and streams live frames over DDP. The app also talks to controllers directly while scanning. Home Assistant connects to the server over MQTT, and xLights can send DDP straight to the controllers.">
         <svg viewBox="0 0 900 340" xmlns="http://www.w3.org/2000/svg">
@@ -334,7 +334,7 @@ footer.bottom .wrap > :last-child { margin-left: auto; }
             <text x="120" y="107" text-anchor="middle">Android scanner</text>
             <text x="120" y="222" text-anchor="middle">website on :8080</text>
             <text x="450" y="156" text-anchor="middle">Docker · project, music,</text>
-            <text x="450" y="174" text-anchor="middle">firmware, online effects</text>
+            <text x="450" y="174" text-anchor="middle">firmware, video</text>
             <text x="780" y="126" text-anchor="middle">ESP32 · S2 · S3</text>
           </g>
           <g>
@@ -403,7 +403,7 @@ footer.bottom .wrap > :last-child { margin-left: auto; }
       </header>
       <div class="start">
         <div class="code">
-          <button class="btn small copy" type="button" id="copy-cmds">Copy</button>
+          <button class="btn small copy" type="button" id="copy-cmds" data-goatcounter-click="copy-commands">Copy</button>
 <pre id="cmds"><span class="p">$ </span>git clone https://github.com/spinbot/espectacle
 <span class="p">$ </span>cd espectacle/server
 <span class="p">$ </span>cp .env.example .env    <span class="c"># set ESPECTACLE_PASSWORD</span>
@@ -413,7 +413,7 @@ footer.bottom .wrap > :last-child { margin-left: auto; }
           <li><strong>Open the website</strong> at <code>http://&lt;your-computer&gt;:8080</code> and log in.</li>
           <li><strong>Settings → Firmware builds:</strong> enter your WiFi and the server's address.</li>
           <li><strong>Devices → Build firmware:</strong> pick the board and build. To install over USB, open the website as <code>http://localhost:8080</code> on the computer running the server (or over HTTPS) in Chrome or Edge, with the board plugged into that computer. Browsers only allow USB access there. From anywhere else, download the firmware and flash it at 0x0 with esptool.</li>
-          <li><strong>The app:</strong> open <code>ios/ESPectacle.xcodeproj</code> in Xcode 16, choose your team (a free Apple Account works; its installs last 7 days) and run it on your iPhone, then point it at the server. <strong>On Android</strong>, install the scanner app (the <code>.apk</code> on the <a href="https://github.com/spinbot/espectacle/releases">releases page</a>) and connect it to the server instead.</li>
+          <li><strong>The app:</strong> open <code>ios/ESPectacle.xcodeproj</code> in Xcode 16, choose your team (a free Apple Account works; its installs last 7 days) and run it on your iPhone, then point it at the server. <strong>On Android</strong>, install the scanner app (the <code>.apk</code> on the <a href="https://github.com/spinbot/espectacle/releases" data-goatcounter-click="releases">releases page</a>) and connect it to the server instead.</li>
           <li><strong>Scan your props:</strong> in the app, add a prop, tick its LED strings and tap <em>Scan this prop</em>. Dusk is ideal: dark enough for the LEDs to stand out, light enough for the phone to track where it is. Stand back with the whole prop in view, hold steady and tap <em>Scan from here</em>, and the app lights each LED in turn and marks the ones it finds in green. Walk round to another side and scan again until most are green; iPhones and iPads with LiDAR often get there in one pass. <em>Scan the LEDs that aren't green</em> finishes the stragglers, and the website's fine-tuning fixes any that are still a little out. Then scan the yard and drop each prop where it stands. <strong>On Android</strong>, add the prop and tick its strings on the website (<em>Props → Add → Prop to scan</em>), then tap it in the scanner app and scan it the same way; type where it stands in the yard on the website.</li>
         </ol>
       </div>
@@ -427,14 +427,14 @@ footer.bottom .wrap > :last-child { margin-left: auto; }
         <h2>Before you start.</h2>
       </header>
       <div class="faq">
-        <details><summary>Do I need an iPhone?</summary><p>No. Scanning works with the iPhone or iPad app, or with the Android scanner app on phones that support ARCore (most recent mid-range and better Android phones). iPhones with LiDAR do it fastest. Everything else runs in the browser on a computer or any phone: adding and setting up controllers, wiring props, drawn shapes, looks, shows, schedules, firmware and fine-tuning. Only scanning the yard itself needs a LiDAR iPhone or iPad; without one, type each prop's position.</p></details>
-        <details><summary>Do I need a paid Apple developer account?</summary><p>No. With a free Apple Account you can build the app in Xcode on a Mac and run it on your own iPhone or iPad; it uses nothing that needs a paid account. Apple makes free installs stop opening after 7 days, so you reinstall from Xcode about once a week, and you can't share that build. A paid membership (US$99 a year) lets one person share the app with everyone through TestFlight or the App Store, with no developer account or Mac needed by the people installing it.</p></details>
-        <details><summary>Does it need the internet?</summary><p>No. Everything runs on your home network with no account. The first firmware build downloads the ESP32 tools, and controllers ask an internet time server for the time so shows stay in step.</p></details>
-        <details><summary>How big can a display get?</summary><p>Each controller drives up to 1,500 LEDs on 4 pins, and you can add as many controllers as you like. Shows, online effects and the 3D preview span all of them.</p></details>
-        <details><summary>Can I keep using xLights?</summary><p>Yes. Controllers accept DDP on UDP 4048, and xLights takes over until it stops sending. The app also exports your props as xLights custom models with their scanned shapes.</p></details>
-        <details><summary>Is it secure?</summary><p>The website and the app use a password. The controllers trust your local network and have no password of their own, so keep them on a network you trust, or a separate network for smart devices.</p></details>
-        <details><summary>Can I try it first?</summary><p>Yes: <a href="demo/">the demo</a> is the real website running in your browser, with a made-up yard and pretend controllers. Change the look, add and edit props, set up controllers, make shows with your own music. Changes are kept in that browser only, and its backups restore on a real server.</p></details>
-        <details><summary>What does it cost?</summary><p>The software is free under the MIT licence. You pay for the boards, the LEDs and the power supplies.</p></details>
+        <details><summary data-goatcounter-click="faq-iphone">Do I need an iPhone?</summary><p>No. Scanning works with the iPhone or iPad app, or with the Android scanner app on phones that support ARCore (most recent mid-range and better Android phones). iPhones with LiDAR do it fastest. Everything else runs in the browser on a computer or any phone: adding and setting up controllers, wiring props, drawn shapes, looks, shows, schedules, firmware and fine-tuning. Only scanning the yard itself needs a LiDAR iPhone or iPad; without one, type each prop's position.</p></details>
+        <details><summary data-goatcounter-click="faq-apple-account">Do I need a paid Apple developer account?</summary><p>No. With a free Apple Account you can build the app in Xcode on a Mac and run it on your own iPhone or iPad; it uses nothing that needs a paid account. Apple makes free installs stop opening after 7 days, so you reinstall from Xcode about once a week, and you can't share that build. A paid membership (US$99 a year) lets one person share the app with everyone through TestFlight or the App Store, with no developer account or Mac needed by the people installing it.</p></details>
+        <details><summary data-goatcounter-click="faq-internet">Does it need the internet?</summary><p>No. Everything runs on your home network with no account. The first firmware build downloads the ESP32 tools, and controllers ask an internet time server for the time so shows stay in step.</p></details>
+        <details><summary data-goatcounter-click="faq-size">How big can a display get?</summary><p>Each controller drives up to 1,500 LEDs on 4 pins, and you can add as many controllers as you like. Shows, text effects and the 3D preview span all of them.</p></details>
+        <details><summary data-goatcounter-click="faq-xlights">Can I keep using xLights?</summary><p>Yes. Controllers accept DDP on UDP 4048, and xLights takes over until it stops sending. The app also exports your props as xLights custom models with their scanned shapes.</p></details>
+        <details><summary data-goatcounter-click="faq-security">Is it secure?</summary><p>The website and the app use a password. The controllers trust your local network and have no password of their own, so keep them on a network you trust, or a separate network for smart devices.</p></details>
+        <details><summary data-goatcounter-click="faq-try">Can I try it first?</summary><p>Yes: <a href="demo/" data-goatcounter-click="faq-demo">the demo</a> is the real website running in your browser, with a made-up yard and pretend controllers. Change the look, add and edit props, set up controllers, make shows with your own music. Changes are kept in that browser only, and its backups restore on a real server.</p></details>
+        <details><summary data-goatcounter-click="faq-cost">What does it cost?</summary><p>The software is free under the MIT licence. You pay for the boards, the LEDs and the power supplies.</p></details>
       </div>
     </div>
   </section>
@@ -443,8 +443,8 @@ footer.bottom .wrap > :last-child { margin-left: auto; }
     <div class="wrap">
       <h2>This Christmas, light the whole yard as one.</h2>
       <p class="muted">Firmware, server and app, all open source.</p>
-      <a class="btn primary" href="https://github.com/spinbot/espectacle">Get ESPectacle on GitHub</a>
-      <a class="btn" href="demo/">Try the demo</a>
+      <a class="btn primary" href="https://github.com/spinbot/espectacle" data-goatcounter-click="cta-github">Get ESPectacle on GitHub</a>
+      <a class="btn" href="demo/" data-goatcounter-click="cta-demo">Try the demo</a>
     </div>
   </section>
 </main>
@@ -452,8 +452,9 @@ footer.bottom .wrap > :last-child { margin-left: auto; }
 <footer class="bottom">
   <div class="wrap">
     <span><b>ESPectacle</b> is open source under the MIT licence.</span>
-    <a href="https://github.com/spinbot/espectacle">GitHub</a>
-    <a href="https://github.com/spinbot/espectacle/blob/main/LICENSE">Licence</a>
+    <a href="https://github.com/spinbot/espectacle" data-goatcounter-click="footer-github">GitHub</a>
+    <a href="https://github.com/spinbot/espectacle/blob/main/LICENSE" data-goatcounter-click="footer-licence">Licence</a>
+    <span>Visits are counted anonymously with GoatCounter, without cookies.</span>
     <span>ESP32 is a trademark of Espressif Systems. ESPectacle is an independent project.</span>
   </div>
 </footer>

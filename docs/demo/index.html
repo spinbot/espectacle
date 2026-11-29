@@ -9,6 +9,8 @@
   <link rel="icon" href="icon.png">
   <link rel="apple-touch-icon" href="icon.png">
   <meta name="theme-color" content="#0b0f17">
+  <script data-goatcounter="https://spinbot.goatcounter.com/count"
+          async src="https://gc.zgo.at/count.js"></script>
 </head>
 <body>
   <div id="login" class="overlay" hidden>
@@ -57,12 +59,13 @@
         <label class="slider">Brightness <input id="bri" type="range" min="0" max="255"></label>
         <label class="slider">Speed <input id="spd" type="range" min="0" max="255"></label>
         <label class="slider"><span id="scl-label">Scale</span> <input id="scl" type="range" min="0" max="255"></label>
-        <label id="text-row" class="field" hidden>Text <input id="look-text" maxlength="200" placeholder="Merry Christmas"></label>
+        <label id="text-row" class="field" hidden>Text <input id="look-text" maxlength="64" placeholder="Merry Christmas"></label>
         <div id="target-row" class="field" hidden>Count down to
           <div class="row"><input id="look-target" type="datetime-local"><button id="look-xmas" class="secondary">Christmas</button></div>
           <span class="sub">Empty: midnight at the start of Christmas Day. The text above shows when it gets there.</span></div>
         <div id="media-row" hidden></div>
         <p id="online-note" class="hint" hidden>Online effect: drawn by the server and streamed to the lights, so it only runs while the server is on.</p>
+        <p id="text-note" class="hint" hidden>The controllers draw the text themselves (firmware 1.15 or later), so it keeps going without the server. Older firmware gets it streamed by the server while it is running.</p>
         <div id="dir-row"></div>
       </section>
 

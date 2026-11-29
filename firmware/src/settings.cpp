@@ -1,4 +1,5 @@
 #include "settings.h"
+#include "statejson.h"
 #include "build_config.h"
 #include <ArduinoJson.h>
 #include <LittleFS.h>
@@ -79,6 +80,27 @@ static void defaults() {
   st.on = true; st.fx = 1; st.pal = 1; st.bri = 128; st.spd = 96; st.scl = 128;
   st.hasDir = false; st.dx = st.dy = st.dz = 0;
   st.c1 = 0xFF0000; st.c2 = 0x00A000;
+  st.hasText = false; st.text[0] = 0; st.target = 0;
+  st.box[0] = 1; st.box[1] = 0; st.box[2] = 1; st.box[3] = 0;
+}
+
+void stateTextFrom(JsonVariantConst d) {
+  st.hasText = d["text"].is<const char *>();
+  strlcpy(st.text, st.hasText ? d["text"].as<const char *>() : "", sizeof(st.text));
+  st.target = d["target"].is<long long>() ? (uint32_t)(d["target"].as<long long>() / 1000) : 0;
+  JsonArrayConst b = d["box"].as<JsonArrayConst>();
+  if (st.hasText && b.size() == 4) {
+    for (int i = 0; i < 4; i++) st.box[i] = (int16_t)constrain(b[i].as<long>(), -32767L, 32767L);
+  } else {
+    st.box[0] = 1; st.box[1] = 0; st.box[2] = 1; st.box[3] = 0;
+  }
+}
+
+void stateTextTo(JsonObject o) {
+  if (!st.hasText) return;
+  o["text"] = st.text;
+  if (st.target) o["target"] = (long long)st.target * 1000;
+  if (st.box[0] <= st.box[1]) { JsonArray b = o["box"].to<JsonArray>(); for (int i = 0; i < 4; i++) b.add(st.box[i]); }
 }
 
 void settingsLoad() {
@@ -125,6 +147,7 @@ void settingsLoad() {
       st.c2  = d["c2"]  | st.c2;
       JsonArray dir = d["dir"].as<JsonArray>();
       if (dir.size() == 3) { st.hasDir = true; st.dx = dir[0]; st.dy = dir[1]; st.dz = dir[2]; }
+      stateTextFrom(d);
     }
     f.close();
   }
@@ -150,6 +173,7 @@ static void stateSave() {
   d["on"] = st.on; d["fx"] = st.fx; d["pal"] = st.pal; d["bri"] = st.bri;
   d["spd"] = st.spd; d["scl"] = st.scl; d["c1"] = st.c1; d["c2"] = st.c2;
   if (st.hasDir) { JsonArray dir = d["dir"].to<JsonArray>(); dir.add(st.dx); dir.add(st.dy); dir.add(st.dz); }
+  stateTextTo(d.as<JsonObject>());
   File f = LittleFS.open("/state.json", "w");
   if (f) { serializeJson(d, f); f.close(); }
 }

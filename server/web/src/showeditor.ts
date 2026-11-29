@@ -10,6 +10,7 @@ import { mediaPicker } from './mediapicker.js';
 import { toLocalInput, fromLocalInput } from './dates.js';
 import { EFFECTS, ALL_EFFECTS, PALETTES, fxInfo } from '../../shared/catalog.js';
 import { zoneOfPlantAt, type Layout } from '../../shared/layout.js';
+import { isTextFx, segmentTexts, type SegmentText } from '../../shared/textfx.js';
 import type { AppData } from '../../shared/project.js';
 
 export interface EditorHost {
@@ -127,7 +128,12 @@ export class ShowEditor {
   private recompile() {
     const d = this.host.data(), layout = this.host.layout();
     this.segments = compileShow(this.show, d.plants, zoneOfPlantAt, OTHER_ZONE, layout.groupFrame);
+    // Text clips as the controllers draw them (firmware 1.15+): their text, picture box and countdown target.
+    const t = segmentTexts(this.segments, layout, Date.now(), Intl.DateTimeFormat().resolvedOptions().timeZone);
+    this.texts = new Map();
+    this.segments.forEach((s, i) => { const x = t.seg[i]; if (x) this.texts.set(s, { ...x, str: t.texts[x.text - 1] }); });
   }
+  private texts = new Map<Segment, SegmentText & { str: string }>();
 
   private changed() {
     this.recompile();
@@ -137,15 +143,20 @@ export class ShowEditor {
   /** What every zone shows right now (for the 3D preview). */
   zonesNow(): ZoneFrame[] {
     const tMs = Math.round(this.timeline.position * 1000);
-    return [...activeSegments(this.segments, tMs).values()].map(s => ({
-      zone: s.zone, fx: s.fx, pal: s.pal, bri: s.bri, scl: s.scl, rate: s.rate, c1: s.c1, c2: s.c2,
-      mode: s.mode, group: s.group, ms: tMs - s.p0, dir: s.dir,
-    }));
+    return [...activeSegments(this.segments, tMs).values()].map(s => {
+      const t = this.texts.get(s);
+      return {
+        zone: s.zone, fx: s.fx, pal: s.pal, bri: s.bri, scl: s.scl, rate: s.rate, c1: s.c1, c2: s.c2,
+        mode: s.mode, group: s.group, ms: tMs - s.p0, dir: s.dir,
+        text: t ? { text: t.str, box: t.box, target: t.target } : null,
+      };
+    });
   }
 
-  /** Online effects (marquee, video) showing right now, for the preview. */
+  /** Streamed effects (video) showing right now, for the preview (text is drawn as the controllers do). */
   onlineNow(): OnlineSource[] {
-    return showSources(this.segments, Math.round(this.timeline.position * 1000), Date.now(), Intl.DateTimeFormat().resolvedOptions().timeZone);
+    return showSources(this.segments, Math.round(this.timeline.position * 1000), Date.now(), Intl.DateTimeFormat().resolvedOptions().timeZone)
+      .filter(s => !isTextFx(s.params.fx));
   }
 
   /** Called every animation frame by the page. */
@@ -291,10 +302,11 @@ export class ShowEditor {
       </div>
       <label class="slider">Brightness <input id="c-bri" type="range" min="0" max="255" value="${c.bri}"></label>
       ${e.scaleLabel ? `<label class="slider">${e.scaleLabel} <input id="c-scl" type="range" min="0" max="255" value="${c.scl}"></label>` : ''}
-      ${e.usesText ? `<label class="field">${e.usesTarget ? 'When it gets there, show' : 'Text'} <input id="c-text" maxlength="200" value="${esc(c.text ?? '')}" placeholder="${e.usesTarget ? 'MERRY CHRISTMAS' : 'Merry Christmas'}"></label>` : ''}
+      ${e.usesText ? `<label class="field">${e.usesTarget ? 'When it gets there, show' : 'Text'} <input id="c-text" maxlength="64" value="${esc(c.text ?? '')}" placeholder="${e.usesTarget ? 'MERRY CHRISTMAS' : 'Merry Christmas'}"></label>` : ''}
       ${e.usesTarget ? `<label class="field">Count down to <input id="c-target" type="datetime-local" value="${c.target ? toLocalInput(c.target) : ''}"></label><p class="hint">Empty: Christmas Day.</p>` : ''}
       ${e.usesMedia ? '<div id="c-media"></div>' : ''}
       ${e.online ? '<p class="hint">Online effect: drawn by the server and streamed to the lights, so the server must be running.</p>' : ''}
+      ${e.textFx ? '<p class="hint">The controllers draw the text themselves (firmware 1.15 or later). Older firmware gets it streamed by the server while it is running.</p>' : ''}
       ${e.usesDirection || e.usesView ? '<div id="c-dir"></div>' : ''}
       ${c.fx !== 0 ? `<h2>Speed</h2>${bpm ? `<label class="field">Cycle <select id="c-beats">
           ${[0.5, 1, 2, 4, 8, 16, 32].filter(b => b * 60 / bpm >= 0.26).map(b => `<option value="${b}" ${c.beats === b ? 'selected' : ''}>${b === 0.5 ? '½ beat' : b === 1 ? '1 beat' : `${b} beats`}</option>`).join('')}

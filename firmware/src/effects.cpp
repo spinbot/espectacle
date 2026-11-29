@@ -1,4 +1,5 @@
 #include "effects.h"
+#include "font.h"
 #include <math.h>
 
 // ---------- integer helpers ----------
@@ -125,6 +126,166 @@ static inline uint32_t heatColor(uint8_t heat) {
   return (r << 16) | (g << 8) | b;
 }
 
+// ---------- text effects (Marquee, Countdown, messages) ----------
+// No C library here (this file also builds for the website's WebAssembly preview), so no snprintf/strlen.
+
+// The letters of a text as font columns, plus an 8-column gap so it can loop. A few texts are kept, so a
+// scrolling marquee isn't rebuilt every frame; a countdown's text changes once a second.
+#define TEXT_COLS  (TEXT_MAX * 7 + 8)     // the widest letter is 7 columns
+#define TEXT_SLOTS 6
+struct TextSlot { uint32_t hash, used; uint16_t n, textW; uint16_t cols[TEXT_COLS]; };
+static TextSlot slots[TEXT_SLOTS];
+static uint32_t slotClock = 0;
+
+static int8_t textSlotFor(const char *s) {
+  uint32_t h = 2166136261U;
+  for (const uint8_t *p = (const uint8_t *)s; *p; p++) h = (h ^ *p) * 16777619U;
+  h |= 1;                                   // 0 marks an empty slot
+  slotClock++;
+  int victim = 0;
+  for (int i = 0; i < TEXT_SLOTS; i++) {
+    if (slots[i].hash == h) { slots[i].used = slotClock; return (int8_t)i; }
+    if (slots[i].used < slots[victim].used) victim = i;
+  }
+  TextSlot &t = slots[victim];
+  uint16_t n = 0;
+  int chars = 0;
+  const uint8_t *p = (const uint8_t *)s;
+  while (*p && chars < TEXT_MAX) {
+    uint8_t b = *p++;
+    uint32_t cp = b;
+    if (b >= 0x80) {                        // any other character (UTF-8): "?"
+      int extra = b >= 0xF0 ? 3 : b >= 0xE0 ? 2 : b >= 0xC0 ? 1 : 0;
+      while (extra-- > 0 && (*p & 0xC0) == 0x80) p++;
+      cp = '?';
+    }
+    int gi = (cp >= FONT_FIRST && cp < FONT_FIRST + FONT_COUNT) ? (int)cp - FONT_FIRST : '?' - FONT_FIRST;
+    for (int k = 0; k < FONT_W[gi] && n < TEXT_COLS - 8; k++) t.cols[n++] = FONT_C[FONT_S[gi] + k];
+    chars++;
+  }
+  t.textW = n ? n - 1 : 0;                  // without the last letter's trailing blank column
+  for (int k = 0; k < 8; k++) t.cols[n++] = 0;
+  t.n = n;
+  t.hash = h;
+  t.used = slotClock;
+  return (int8_t)victim;
+}
+
+// Days since 1970-01-01 of a date, and the year of a day (H. Hinnant's civil calendar algorithms).
+static int64_t daysFromCivil(int64_t y, int64_t m, int64_t d) {
+  y -= m <= 2;
+  int64_t era = (y >= 0 ? y : y - 399) / 400;
+  int64_t yoe = y - era * 400;
+  int64_t doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+  int64_t doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+  return era * 146097 + doe - 719468;
+}
+static int64_t yearOfDays(int64_t z) {
+  z += 719468;
+  int64_t era = (z >= 0 ? z : z - 146096) / 146097;
+  int64_t doe = z - era * 146097;
+  int64_t yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+  int64_t doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+  int64_t mp = (5 * doy + 2) / 153;
+  int64_t m = mp < 10 ? mp + 3 : mp - 9;
+  return yoe + era * 400 + (m <= 2);
+}
+// Midnight (UTC) at the start of the next Christmas Day, or this year's during Christmas Day.
+static uint32_t nextChristmasUtc(uint64_t wallMs) {
+  int64_t now = (int64_t)(wallMs / 1000);
+  int64_t y = yearOfDays(now / 86400);
+  int64_t t = daysFromCivil(y, 12, 25) * 86400;
+  if (now >= t + 86400) t = daysFromCivil(y + 1, 12, 25) * 86400;
+  return (uint32_t)t;
+}
+
+static char *putStr(char *o, const char *end, const char *s) { while (*s && o < end) *o++ = *s++; return o; }
+static char *putUint(char *o, const char *end, uint32_t v) {
+  char tmp[11]; int k = 0;
+  do { tmp[k++] = (char)('0' + v % 10); v /= 10; } while (v);
+  while (k && o < end) *o++ = tmp[--k];
+  return o;
+}
+static char *put2(char *o, const char *end, uint32_t v) {
+  if (o < end) *o++ = (char)('0' + (v / 10) % 10);
+  if (o < end) *o++ = (char)('0' + v % 10);
+  return o;
+}
+// "24 DAYS", then "05:12:09" on the last day, then the message (default "MERRY CHRISTMAS"). Same as the server.
+static void countdownText(char *out, int size, uint32_t target, uint64_t wallMs, const char *after) {
+  char *o = out;
+  const char *end = out + size - 1;
+  if (!target) target = nextChristmasUtc(wallMs);
+  int64_t ms = (int64_t)target * 1000 - (int64_t)wallMs;
+  if (ms <= 0) {
+    o = putStr(o, end, (after && *after) ? after : "MERRY CHRISTMAS");
+  } else if (ms >= 86400000) {
+    uint32_t days = (uint32_t)(ms / 86400000);
+    o = putUint(o, end, days);
+    o = putStr(o, end, days == 1 ? " DAY" : " DAYS");
+  } else {
+    uint32_t sec = (uint32_t)(ms / 1000);
+    o = put2(o, end, sec / 3600);
+    o = putStr(o, end, ":");
+    o = put2(o, end, (sec / 60) % 60);
+    o = putStr(o, end, ":");
+    o = put2(o, end, sec % 60);
+  }
+  *o = 0;
+}
+
+static inline int32_t floorDiv(int32_t a, int32_t b) { return a >= 0 ? a / b : -((-a + b - 1) / b); }
+static inline int32_t clampAbs(int32_t v, int32_t m) { return v > m ? m : v < -m ? -m : v; }
+
+void fxPictureXY(const FxCtx &c, const Geo &g, int32_t &a, int32_t &b) {
+  a = clamp16((g.x * c.rx + g.y * c.ry + g.z * c.rz) >> 12);
+  b = clamp16((g.x * c.qx + g.y * c.qy + g.z * c.qz) >> 12);
+}
+
+// One font pixel per LED row when the text fills the picture's height (exact on a panel); the scale slider
+// zooms (128 fits). A single row of LEDs gets text about a sixth of its width tall.
+void fxTextBox(const FxCtx &c, TextFit &f, int32_t a0, int32_t a1, int32_t b0, int32_t b1) {
+  f.ok = 0;
+  if (c.textSlot < 0 || a1 < a0 || b1 < b0) return;
+  const TextSlot &t = slots[c.textSlot];
+  int32_t w = a1 - a0, h = b1 - b0;
+  if (h * 50 < w) h = (w > 0 ? w : 1) / 6;
+  if (h < 1) h = 1;
+  int32_t zoom = 64 + (int32_t)c.scl * 384 / 255;           // x256: 0.25 .. 1.75
+  int32_t size8 = h * zoom / 7;
+  if (size8 < 1) size8 = 1;
+  f.size8 = size8;
+  f.a0 = a0;
+  f.amid2 = a0 + a1;
+  f.bmid2 = b0 + b1;
+  f.still = c.fx == FX_COUNTDOWN && (int64_t)t.textW * size8 <= (int64_t)w * 256 + size8;
+  f.ok = 1;
+}
+
+uint32_t fxTextPixel(const FxCtx &c, const TextFit &f, const Geo &g, bool &lit) {
+  lit = false;
+  if (!f.ok || c.textSlot < 0 || g.zone == OTHER_ZONE) return 0;
+  const TextSlot &t = slots[c.textSlot];
+  int32_t a, b;
+  fxPictureXY(c, g, a, b);
+  int32_t d = clampAbs(2 * b - f.bmid2, 60000);              // (keeps the products inside 32 bits)
+  int32_t fr = floorDiv(1152 - d * 32768 / f.size8 + 128, 256);   // font row: 4.5 - (b - middle) / size, rounded
+  if (fr < 0 || fr > 9) return 0;
+  int32_t fc;
+  if (f.still) {
+    int32_t e = clampAbs(2 * a - f.amid2, 60000);
+    fc = floorDiv(e * 32768 / f.size8 + (int32_t)t.textW * 128 + 128, 256);
+    if (fc < 0 || fc >= t.textW) return 0;
+  } else {
+    int32_t e = clampAbs(a - f.a0, 60000);
+    fc = floorDiv((e * 32768 / f.size8) * 2 + 128 + (int32_t)c.scroll8, 256) % t.n;
+    if (fc < 0) fc += t.n;
+  }
+  if (!((t.cols[fc] >> fr) & 1)) return 0;
+  lit = true;
+  return c.palIdx == 0 ? c.c1 : palColor(c.pal, (uint8_t)(fc * 5 + c.colorMs));
+}
+
 // Unit vectors (Q12) that the "Sweep" plane travels along.
 static const int16_t DIRS[][3] = {
   {4096, 0, 0}, {-4096, 0, 0}, {0, 4096, 0}, {0, -4096, 0}, {0, 0, 4096}, {0, 0, -4096},
@@ -139,6 +300,9 @@ void fxPrepare(FxCtx &c, const FxParams &p, uint64_t ms) {
   c.fx = p.fx; c.scl = p.scl; c.bri = p.bri; c.c1 = p.c1; c.c2 = p.c2;
   c.dark = false;
   c.frameMode = FRAME_YARD;
+  c.textSlot = -1;
+  c.needBox = 0;
+  c.fit.ok = 0;
 
   uint8_t pi = p.pal < PAL_COUNT ? p.pal : 1;
   c.pal = PALS[pi];
@@ -194,6 +358,21 @@ void fxPrepare(FxCtx &c, const FxParams &p, uint64_t ms) {
   uint32_t v = (65535U - (c.ph & 0xFFFF)) >> 8;
   for (int k = 0; k < 1 + p.scl / 64; k++) v = (v * v) >> 8;
   c.flash = dim(palColor(c.pal, (uint8_t)(pass * 40U)), (uint8_t)v);
+
+  // Text: its letters, how far it has scrolled (24 columns, about 4 letters, per cycle), and its box.
+  if (fxIsText(p.fx) && p.tx && p.tx->text) {
+    char buf[TEXT_MAX * 4 + 1];
+    const char *s = p.tx->text;
+    if (p.fx == FX_COUNTDOWN) { countdownText(buf, sizeof(buf), p.tx->target, p.tx->wallMs, s); s = buf; }
+    else if (!*s) s = "Merry Christmas";
+    c.textSlot = textSlotFor(s);
+    c.palIdx = p.pal;
+    const TextSlot &t = slots[c.textSlot];
+    c.scroll8 = (uint32_t)(((ms * (uint64_t)p.rate * 24U) >> 16) % ((uint64_t)t.n * 256U));
+    c.colorMs = (uint32_t)(ms / 40);
+    if (p.tx->box[0] <= p.tx->box[1] && p.tx->box[2] <= p.tx->box[3]) fxTextBox(c, c.fit, p.tx->box[0], p.tx->box[1], p.tx->box[2], p.tx->box[3]);
+    else c.needBox = 1;
+  }
 }
 
 uint32_t fxPixel(const FxCtx &c, const Geo &src, uint32_t gi) {
@@ -207,6 +386,13 @@ uint32_t fxPixel(const FxCtx &c, const Geo &src, uint32_t gi) {
   const uint8_t scl = c.scl;
   const uint32_t ph = c.ph;
   switch (c.fx) {
+    case FX_MARQUEE:
+    case FX_COUNTDOWN: {   // drawn in the picture seen from the camera, from the yard position (no refitting)
+      bool lit;
+      return fxTextPixel(c, c.fit, src, lit);
+    }
+    case FX_VIDEO:         // streamed by the server (the online layer)
+      return 0;
     default:
     case 0:   // Solid
       return c.c1;

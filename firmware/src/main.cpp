@@ -12,6 +12,7 @@
 #include <esp_sntp.h>
 #include <Update.h>
 #include "settings.h"
+#include "statejson.h"
 #include "effects.h"
 #include "leds.h"
 #include "show.h"
@@ -143,6 +144,7 @@ static void fillState(JsonObject o) {
   o["spd"] = st.spd; o["scl"] = st.scl; o["c1"] = st.c1; o["c2"] = st.c2;
   if (st.hasDir) { JsonArray dir = o["dir"].to<JsonArray>(); dir.add(st.dx); dir.add(st.dy); dir.add(st.dz); }
   else o["dir"] = nullptr;
+  stateTextTo(o);
 }
 
 // ---------------------------------------------------------------- HTTP handlers
@@ -187,6 +189,7 @@ static void handleInfo() {
   for (int p = 0; p <= 48; p++) if (validPin(p)) pins.add(p);
   d["ddp"] = ddpActive();
   d["ntp"] = ntpSynced;
+  d["textFx"] = true;                  // draws Marquee, Countdown and messages itself (firmware 1.15+)
   JsonArray arr = d["strings"].to<JsonArray>();
   for (int i = 0; i < cfg.nStrings; i++) {
     JsonObject s = arr.add<JsonObject>();
@@ -275,6 +278,9 @@ static void handleStatePost() {
   } else if (d["dir"].isNull() && d.containsKey("dir")) {
     st.hasDir = false;
   }
+  // Text effects: "text" (and "target", "box") from senders that draw text here; a look without "text"
+  // (an older app) leaves Marquee and Countdown to the server's stream.
+  if (d.containsKey("text") || d["fx"].is<int>()) stateTextFrom(d.as<JsonVariantConst>());
   applyClock(d);
   if (scanActive()) scanSet(false);
   showStop();             // changing the look from the app overrides a playing show
@@ -375,8 +381,15 @@ static void handleShowUpload() {
     snprintf(msg, sizeof(msg), "show too big: this controller fits %u segments", (unsigned)showMaxSegments());
     return sendErr(507, msg);
   }
+  // Texts for text effects come with the first chunk ("t": [...]); segments refer to them by number.
+  if (offset == 0) {
+    for (JsonVariant t : d["t"].as<JsonArray>()) {
+      if (!showAddText(t.as<const char *>() ? t.as<const char *>() : "")) { showClear(); return sendErr(507, "show texts too big"); }
+    }
+  }
   JsonArray a = d["s"].as<JsonArray>();
-  int per = server.arg("per").toInt() == 23 ? 23 : 19;
+  int perArg = server.arg("per").toInt();
+  int per = perArg == 29 ? 29 : perArg == 23 ? 23 : 19;
   if (a.isNull() || a.size() % per) return sendErr(400, "bad segment array");
   int idx = offset;
   for (size_t k = 0; k + per - 1 < a.size(); k += per, idx++) {
@@ -395,15 +408,42 @@ static void handleShowUpload() {
     s.frameMode = constrain(a[k + 11].as<int>(), 0, 2);
     s.group = {clamp16i(a[k + 12]), clamp16i(a[k + 13]), clamp16i(a[k + 14]), clamp16i(a[k + 15]),
                clamp16i(a[k + 16]), clamp16i(a[k + 17]), clamp16i(a[k + 18])};
-    s.hasDir = per == 23 ? (a[k + 19].as<int>() != 0) : 0;
-    s.dx = per == 23 ? constrain(a[k + 20].as<int>(), -4096, 4096) : 0;
-    s.dy = per == 23 ? constrain(a[k + 21].as<int>(), -4096, 4096) : 0;
-    s.dz = per == 23 ? constrain(a[k + 22].as<int>(), -4096, 4096) : 0;
+    s.hasDir = per >= 23 ? (a[k + 19].as<int>() != 0) : 0;
+    s.dx = per >= 23 ? constrain(a[k + 20].as<int>(), -4096, 4096) : 0;
+    s.dy = per >= 23 ? constrain(a[k + 21].as<int>(), -4096, 4096) : 0;
+    s.dz = per >= 23 ? constrain(a[k + 22].as<int>(), -4096, 4096) : 0;
+    s.text = per == 29 ? (uint8_t)constrain(a[k + 23].as<int>(), 0, SHOW_TEXTS) : 0;
+    for (int i = 0; i < 4; i++) s.box[i] = per == 29 ? clamp16i(a[k + 24 + i]) : (i % 2 ? 0 : 1);
+    s.target = per == 29 ? a[k + 28].as<uint32_t>() : 0;
     if (!showAdd(idx, s)) { showClear(); return sendErr(400, "bad or out-of-order segment"); }
   }
   if (server.arg("final").toInt() && !showCommit()) return sendErr(400, "incomplete show upload");
   sendOk();
 }
+
+// POST /api/message {"text", "color", "scale", "start", "until" (wall-clock ms), "zones": [[zone, a0, a1, b0, b1]
+// or [zone], ...]}: scrolls a message over those plants (none: every plant). DELETE clears it.
+static void handleMessage() {
+  JsonDocument d;
+  if (!readBody(d)) return;
+  uint64_t now = nowMs();
+  uint64_t start = d["start"].is<long long>() ? (uint64_t)d["start"].as<long long>() : now;
+  uint64_t until = d["until"].is<long long>() ? (uint64_t)d["until"].as<long long>() : start + 30000;
+  static int16_t boxes[MAX_ZONES][4];
+  for (int z = 0; z < MAX_ZONES; z++) { boxes[z][0] = boxes[z][2] = 1; boxes[z][1] = boxes[z][3] = 0; }
+  uint32_t mask = 0;
+  JsonArray zones = d["zones"].as<JsonArray>();
+  for (JsonArray z : zones) {
+    int zone = z[0] | -1;
+    if (zone < 0 || zone >= MAX_ZONES) continue;
+    mask |= 1UL << zone;
+    if (z.size() >= 5) for (int k = 0; k < 4; k++) boxes[zone][k] = clamp16i(z[k + 1]);
+  }
+  if (zones.isNull() || !zones.size()) mask = 0xFFFFFFFFUL;
+  ledsMessage(d["text"] | "", d["color"] | 0xFFFFFFUL, (uint8_t)constrain(d["scale"] | 128, 0, 255), start, until, mask, boxes);
+  sendOk();
+}
+static void handleMessageClear() { ledsMessageClear(); sendOk(); }
 
 static void handleShowGet() {
   JsonDocument d;
@@ -555,6 +595,8 @@ static void httpBegin() {
   server.on("/api/networks", HTTP_GET, handleNetworks);
   server.on("/api/identify", HTTP_POST, handleIdentify);
   server.on("/api/time", HTTP_GET, handleTime);
+  server.on("/api/message", HTTP_POST, handleMessage);
+  server.on("/api/message", HTTP_DELETE, handleMessageClear);
   server.on("/api/show", HTTP_GET, handleShowGet);
   server.on("/api/show", HTTP_POST, handleShowUpload);
   server.on("/api/show/play", HTTP_POST, handleShowPlay);
