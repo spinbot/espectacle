@@ -3,12 +3,14 @@
 
 3D-mapped addressable LEDs for a Christmas tree or a whole yard of props: ESP32-S2 controllers
 drive the LEDs, and an iOS app manages the controllers, works out where every LED is in space
-with the camera and LiDAR, and runs position-aware animations.
+with the camera and LiDAR, and runs position-aware animations. On Android, a scanner app does the
+scanning and the server's website does the rest.
 
 ```
 server/     Optional home server + website: shared project, 3D yard view, effect preview (Docker)
 firmware/   PlatformIO project for the ESP32-S2 (Arduino framework)
 ios/        Xcode project for the app (SwiftUI + ARKit, iOS 18+): iPhone, iPad, and Mac (Designed for iPad)
+android/    Android scanner app (Kotlin + ARCore): scans props for the server
 ```
 
 ## How it fits together
@@ -97,8 +99,18 @@ opening after **7 days** and has to be rebuilt and reinstalled from Xcode, there
 apps per device, and you can't pass the build to anyone else. A paid Apple Developer Program
 membership (US$99 a year, or the local price) makes your own installs last a year, and lets one member
 share the app with everyone else through TestFlight (a public link, builds last 90 days) or the App
-Store; those users need no developer account or Mac. Without the app, everything except scanning works
-from the website.
+Store; those users need no developer account or Mac. Without the app, scan with the Android app and do
+everything else on the website.
+
+## Android app
+
+`android/` is a scanner for Android phones that support ARCore: it connects to the server, lists the props
+and scans them the same way the iPhone app does (one LED at a time, from two or more sides), then saves the
+map to the server, which sends it to the controllers. Phones with ARCore depth can also place LEDs from a
+single side (yellow), like LiDAR on iPhone but less precise. Everything else is done on the website, which
+works on any phone. Install the APK from the [releases](https://github.com/spinbot/espectacle/releases);
+details and building in [android/README.md](android/README.md). It needs the server, and it doesn't scan
+the yard itself (that uses LiDAR): on Android, type each prop's position on the website.
 
 ## Using it
 
@@ -275,7 +287,8 @@ across/down; first-LED corner, rows/columns, zigzag).
 
 ## Phones, Android and the website
 
-Everything except scanning works from the website, on a computer or a phone (Android included):
+Everything works from the website, on a computer or a phone, except scanning props, which needs the iPhone
+app or the [Android scanner app](android/README.md):
 
 - **Devices → Add controller** by its address (controllers built on the server also say hello and
   appear by themselves), then **Set up** for its name, LED strings (GPIO, LED count, colour order) and

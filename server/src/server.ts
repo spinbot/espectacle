@@ -25,6 +25,7 @@ import { Firmware, compareVersions } from './firmware.js';
 import { Builder } from './builder.js';
 import { request } from './controllers.js';
 import type { AppData, LightState } from '../shared/project.js';
+import { ledCountOf, layoutKey, mapIsCurrent, stringsOf } from '../shared/layout.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const dataDir = path.resolve(env('DATA') ?? 'data');
@@ -250,6 +251,62 @@ export function makeApp() {
     await storage.put(data, env.revision, true);
     announce();
     res.json({ ok: true });
+  });
+
+  // ---- scanning from the Android app: it lights LEDs on the controllers itself, then saves the map here ----
+  app.get('/api/scan/props', (_req, res) => {
+    const data = storage.get().data;
+    res.json(data.plants.map(p => {
+      const leds = ledCountOf(data, p), current = mapIsCurrent(data, p);
+      return {
+        id: p.id, name: p.name, leds, drawn: !!p.shape, scanned: current && !p.map?.portable,
+        good: current ? p.map!.leds.filter(l => l.quality === 3 && !l.rescan).length : 0,
+      };
+    }));
+  });
+  app.get('/api/scan/props/:id', (req, res) => {
+    const data = storage.get().data;
+    const p = data.plants.find(x => x.id === req.params.id);
+    if (!p) { res.status(404).json({ error: 'no such prop' }); return; }
+    const pieces = stringsOf(data, p);
+    const targets: { host: string; string: number; index: number }[] = [];
+    const strings: [number, number][] = [];
+    for (const pc of pieces) {
+      const first = targets.length;
+      for (let i = 0; i < pc.count; i++) targets.push({ host: pc.controller.host, string: pc.stringIndex, index: pc.start + i });
+      strings.push([first, targets.length]);
+    }
+    res.json({
+      id: p.id, name: p.name, targets, strings,
+      allHosts: [...new Set(data.controllers.map(c => c.host))],
+      // the saved map, for scanning only the LEDs that aren't good yet
+      previous: mapIsCurrent(data, p) && !p.shape ? p.map!.leds : null,
+    });
+  });
+  app.put('/api/scan/props/:id/map', express.json({ limit: '8mb' }), async (req, res) => {
+    const m = req.body?.map;
+    const env = storage.get();
+    const data = structuredClone(env.data);
+    const p = data.plants.find(x => x.id === req.params.id);
+    if (!p) { res.status(404).json({ error: 'no such prop' }); return; }
+    const n = ledCountOf(data, p);
+    if (!m || !Array.isArray(m.leds) || m.leds.length !== n || !n) {
+      res.status(400).json({ error: `the map must have ${n} LEDs (the prop's wiring changed during the scan?)` });
+      return;
+    }
+    const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+    const leds = m.leds.map((l: Record<string, unknown>) => ({
+      x: num(l.x), y: num(l.y), z: num(l.z), quality: Math.max(0, Math.min(3, Math.round(num(l.quality)))),
+    }));
+    p.map = {
+      date: Date.now() / 1000 - 978307200, height: Math.max(0.01, num(m.height)), radius: Math.max(0.01, num(m.radius)),
+      layout: layoutKey(data, p), leds,
+    };
+    p.shape = null;
+    const saved = await storage.put(data, env.revision, true);
+    announce();
+    scheduler.syncGeometry();
+    res.json({ ok: true, revision: saved?.revision });
   });
 
   // ---- building firmware (PlatformIO in the container) ----

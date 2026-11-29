@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>ESPectacle</title>
 <meta name="claude:viewport-fit-sides" content="cover">
-<meta name="description" content="Open-source 3D-mapped LED displays for ESP32: map every LED with your iPhone, then play effects that move through your whole yard.">
+<meta name="description" content="Open-source 3D-mapped LED displays for ESP32: map every LED with your phone, then play effects that move through your whole yard.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
@@ -181,7 +181,7 @@ footer.bottom .wrap > :last-child { margin-left: auto; }
       <div>
         <p class="eyebrow">Open-source 3D LED displays for ESP32</p>
         <h1>Light the whole yard <em>in three dimensions.</em></h1>
-        <p class="lede">ESPectacle finds every LED on your trees, eaves and props with your iPhone's camera, then plays effects that move through real space. A sweep crosses the yard, a spiral climbs the tree, and a message scrolls across the sign.</p>
+        <p class="lede">ESPectacle finds every LED on your trees, eaves and props with your phone's camera (iPhone or Android), then plays effects that move through real space. A sweep crosses the yard, a spiral climbs the tree, and a message scrolls across the sign.</p>
         <div class="ctas">
           <a class="btn primary" href="https://github.com/spinbot/espectacle">Get it on GitHub</a>
           <a class="btn" href="#how">See how it works</a>
@@ -223,7 +223,7 @@ footer.bottom .wrap > :last-child { margin-left: auto; }
       </header>
       <ol class="steps">
         <li><h3>Flash</h3><p>Pick your board on the server's Devices page. It builds the firmware with your WiFi baked in and installs it over USB straight from Chrome or Edge. After that, updates go over WiFi.</p></li>
-        <li><h3>Map</h3><p>The app lights each LED in turn while your iPhone watches from a couple of sides. LiDAR models often need one pass. Grids, mega trees, arches, circles, lines and panels can be drawn instead.</p></li>
+        <li><h3>Map</h3><p>The app lights each LED in turn while your phone watches from a couple of sides. iPhones with LiDAR often need one pass. Grids, mega trees, arches, circles, lines and panels can be drawn instead.</p></li>
         <li><h3>Place</h3><p>Scan the yard, set each prop where it stands and point the yard at the street. Nudge a stray LED on the website, or snap a run of them into a straight line.</p></li>
         <li><h3>Play</h3><p>Pick a look, build a show against your music, schedule the week, or hand the lot to Home Assistant.</p></li>
       </ol>
@@ -314,7 +314,7 @@ footer.bottom .wrap > :last-child { margin-left: auto; }
         <h2>Three pieces, all on your network.</h2>
         <p>The ESP32 controllers drive the LEDs and draw the effects. The server keeps the project and streams the online effects. The app maps the LEDs and runs everything from your pocket.</p>
       </header>
-      <div class="diagram" role="img" aria-label="Diagram: the iPhone, iPad and Mac app and a web browser both talk to the ESPectacle server running in Docker. The server talks to the ESP32 controllers over HTTP for looks, shows and firmware, and streams live frames over DDP. The app also talks to controllers directly while scanning. Home Assistant connects to the server over MQTT, and xLights can send DDP straight to the controllers.">
+      <div class="diagram" role="img" aria-label="Diagram: the iPhone, iPad and Mac app (or the Android scanner) and a web browser both talk to the ESPectacle server running in Docker. The server talks to the ESP32 controllers over HTTP for looks, shows and firmware, and streams live frames over DDP. The app also talks to controllers directly while scanning. Home Assistant connects to the server over MQTT, and xLights can send DDP straight to the controllers.">
         <svg viewBox="0 0 900 340" xmlns="http://www.w3.org/2000/svg">
           <defs>
             <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#9aa3bc"/></marker>
@@ -336,7 +336,8 @@ footer.bottom .wrap > :last-child { margin-left: auto; }
             <text x="780" y="295" text-anchor="middle">xLights</text>
           </g>
           <g font-size="12" fill="#9aa3bc">
-            <text x="120" y="94" text-anchor="middle">iPhone · iPad · Mac</text>
+            <text x="120" y="92" text-anchor="middle">iPhone · iPad · Mac</text>
+            <text x="120" y="107" text-anchor="middle">Android scanner</text>
             <text x="120" y="222" text-anchor="middle">website on :8080</text>
             <text x="450" y="156" text-anchor="middle">Docker · project, music,</text>
             <text x="450" y="174" text-anchor="middle">firmware, online effects</text>
@@ -404,7 +405,7 @@ footer.bottom .wrap > :last-child { margin-left: auto; }
       <header>
         <p class="eyebrow">Get started</p>
         <h2>Running in four commands.</h2>
-        <p>You need a computer that runs Docker, a few ESP32 boards and some addressable LEDs. Scanning needs an iPhone or iPad.</p>
+        <p>You need a computer that runs Docker, a few ESP32 boards and some addressable LEDs. Scanning needs an iPhone, an iPad, or an Android phone that supports ARCore.</p>
       </header>
       <div class="start">
         <div class="code">
@@ -418,8 +419,8 @@ footer.bottom .wrap > :last-child { margin-left: auto; }
           <li><strong>Open the website</strong> at <code>http://&lt;your-computer&gt;:8080</code> and log in.</li>
           <li><strong>Settings → Firmware builds:</strong> enter your WiFi and the server's address.</li>
           <li><strong>Devices → Build firmware:</strong> pick the board and build. To install over USB, open the website as <code>http://localhost:8080</code> on the computer running the server (or over HTTPS) in Chrome or Edge, with the board plugged into that computer. Browsers only allow USB access there. From anywhere else, download the firmware and flash it at 0x0 with esptool.</li>
-          <li><strong>The app:</strong> open <code>ios/ESPectacle.xcodeproj</code> in Xcode 16, choose your team (a free Apple Account works; its installs last 7 days) and run it on your iPhone, then point it at the server.</li>
-          <li><strong>Scan your props:</strong> in the app, add a prop, tick its LED strings and tap <em>Scan this prop</em>. Dusk is ideal: dark enough for the LEDs to stand out, light enough for the phone to track where it is. Stand back with the whole prop in view, hold steady and tap <em>Scan from here</em>, and the app lights each LED in turn and marks the ones it finds in green. Walk round to another side and scan again until most are green; iPhones and iPads with LiDAR often get there in one pass. <em>Scan the LEDs that aren't green</em> finishes the stragglers, and the website's fine-tuning fixes any that are still a little out. Then scan the yard and drop each prop where it stands.</li>
+          <li><strong>The app:</strong> open <code>ios/ESPectacle.xcodeproj</code> in Xcode 16, choose your team (a free Apple Account works; its installs last 7 days) and run it on your iPhone, then point it at the server. <strong>On Android</strong>, install the scanner app (the <code>.apk</code> on the <a href="https://github.com/spinbot/espectacle/releases">releases page</a>) and connect it to the server instead.</li>
+          <li><strong>Scan your props:</strong> in the app, add a prop, tick its LED strings and tap <em>Scan this prop</em>. Dusk is ideal: dark enough for the LEDs to stand out, light enough for the phone to track where it is. Stand back with the whole prop in view, hold steady and tap <em>Scan from here</em>, and the app lights each LED in turn and marks the ones it finds in green. Walk round to another side and scan again until most are green; iPhones and iPads with LiDAR often get there in one pass. <em>Scan the LEDs that aren't green</em> finishes the stragglers, and the website's fine-tuning fixes any that are still a little out. Then scan the yard and drop each prop where it stands. <strong>On Android</strong>, add the prop and tick its strings on the website (<em>Props → Add → Prop to scan</em>), then tap it in the scanner app and scan it the same way; type where it stands in the yard on the website.</li>
         </ol>
       </div>
     </div>
@@ -432,7 +433,7 @@ footer.bottom .wrap > :last-child { margin-left: auto; }
         <h2>Before you start.</h2>
       </header>
       <div class="faq">
-        <details><summary>Do I need an iPhone?</summary><p>Scanning LEDs uses an iPhone or iPad camera, and models with LiDAR do it faster. Everything else runs in the browser on a computer or an Android phone: adding and setting up controllers, wiring props, drawn shapes, looks, shows, schedules, firmware and fine-tuning.</p></details>
+        <details><summary>Do I need an iPhone?</summary><p>No. Scanning works with the iPhone or iPad app, or with the Android scanner app on phones that support ARCore (most recent mid-range and better Android phones). iPhones with LiDAR do it fastest. Everything else runs in the browser on a computer or any phone: adding and setting up controllers, wiring props, drawn shapes, looks, shows, schedules, firmware and fine-tuning. Only scanning the yard itself needs a LiDAR iPhone or iPad; without one, type each prop's position.</p></details>
         <details><summary>Do I need a paid Apple developer account?</summary><p>No. With a free Apple Account you can build the app in Xcode on a Mac and run it on your own iPhone or iPad; it uses nothing that needs a paid account. Apple makes free installs stop opening after 7 days, so you reinstall from Xcode about once a week, and you can't share that build. A paid membership (US$99 a year) lets one person share the app with everyone through TestFlight or the App Store, with no developer account or Mac needed by the people installing it.</p></details>
         <details><summary>Does it need the internet?</summary><p>No. Everything runs on your home network with no account. The first firmware build downloads the ESP32 tools, and controllers ask an internet time server for the time so shows stay in step.</p></details>
         <details><summary>How big can a display get?</summary><p>Each controller drives up to 1,500 LEDs on 4 pins, and you can add as many controllers as you like. Shows, online effects and the 3D preview span all of them.</p></details>

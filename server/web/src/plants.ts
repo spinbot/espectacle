@@ -41,8 +41,11 @@ export function renderPlants(box: HTMLElement, host: PlantsHost) {
     <div class="add-plant">
       <span class="sub">Add:</span>
       ${(['panel', 'grid', 'cone', 'polyline', 'circle', 'arch', 'rings'] as ShapeKind[]).map(k => `<button data-add="${k}">${SHAPE_NAMES[k]}</button>`).join('')}
-      <button data-add="scan" title="A prop you'll scan with the app">Prop to scan</button>
+      <button data-add="scan" title="A prop you'll scan with the iPhone or Android app">Prop to scan</button>
     </div>
+    <p class="hint">Scan props with the iPhone app, or on Android with the
+      <a href="https://github.com/spinbot/espectacle/blob/main/android/README.md" target="_blank" rel="noopener">ESPectacle scanner</a>
+      (connect it to <code>${esc(location.host)}</code>). Add the prop and wire it here first.</p>
     <div id="plant-list"></div>`;
   const yardEl = box.querySelector<HTMLDetailsElement>('details.yard')!;
   yardEl.ontoggle = () => { if (yardEl.open) open.add('yard'); else open.delete('yard'); };
@@ -75,7 +78,7 @@ export function renderPlants(box: HTMLElement, host: PlantsHost) {
   });
   const list = box.querySelector<HTMLElement>('#plant-list')!;
   d.plants.forEach((p, i) => list.appendChild(plantCard(p, i, host, rerender)));
-  if (!d.plants.length) list.innerHTML = '<p class="hint">No props yet. Scan them in the app, or add a drawn shape above.</p>';
+  if (!d.plants.length) list.innerHTML = '<p class="hint">No props yet. Add a prop to scan (then scan it with the iPhone or Android app), or a drawn shape above.</p>';
 }
 
 function plantCard(p: Plant, index: number, host: PlantsHost, rerender: () => void): HTMLElement {
@@ -226,8 +229,8 @@ function plantCard(p: Plant, index: number, host: PlantsHost, rerender: () => vo
           button(`Use the first ${n}`, `Keep the positions of scanned LEDs 1–${n} (the strip was shortened at its far end)`, () => { p.map = fitMap(p.map!, n, true); });
           button(`Use the last ${n}`, `Keep the positions of scanned LEDs ${m - n + 1}–${m} (the strip was shortened where the data comes in)`, () => { p.map = fitMap(p.map!, n, false); });
         } else {
-          button(`Add ${k} at the end`, 'LEDs were added at the far end; find them with "Scan the LEDs that aren\'t green" in the app', () => { p.map = fitMap(p.map!, n, true); });
-          button(`Add ${k} at the start`, 'LEDs were added where the data comes in; find them with "Scan the LEDs that aren\'t green" in the app', () => { p.map = fitMap(p.map!, n, false); });
+          button(`Add ${k} at the end`, 'LEDs were added at the far end; find them with a top-up scan ("Scan the LEDs that aren\'t green" on iPhone, "Scan the rest" on Android)', () => { p.map = fitMap(p.map!, n, true); });
+          button(`Add ${k} at the start`, 'LEDs were added where the data comes in; find them with a top-up scan ("Scan the LEDs that aren\'t green" on iPhone, "Scan the rest" on Android)', () => { p.map = fitMap(p.map!, n, false); });
         }
       }
       if (p.map && !p.shape && !p.map.portable && n === m && n > 1) {
