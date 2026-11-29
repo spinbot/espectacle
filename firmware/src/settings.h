@@ -2,7 +2,7 @@
 #pragma once
 #include <Arduino.h>
 
-#define FW_VERSION   "1.14.0"
+#define FW_VERSION   "1.14.1"
 #define MAX_STRINGS  4
 #define MAX_LEDS     1500
 #ifndef DEFAULT_LED_PIN

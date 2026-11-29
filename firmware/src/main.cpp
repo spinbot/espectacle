@@ -146,6 +146,11 @@ static void fillState(JsonObject o) {
 }
 
 // ---------------------------------------------------------------- HTTP handlers
+// The firmware's size, worked out once at start-up. ESP.getSketchSize() reads and checks the whole firmware
+// image in flash every time (tens to hundreds of ms), and /api/info is asked for every few seconds by the
+// server and the app: calling it there froze the LEDs for a moment on every poll.
+static uint32_t sketchSize = 0, sketchFree = 0;
+
 static void handleInfo() {
   JsonDocument d;
   d["id"] = deviceId;
@@ -175,8 +180,8 @@ static void handleInfo() {
   d["board"] = ESPECTACLE_BOARD;
   d["build"] = ESPECTACLE_FW_TAG;
   d["ota"] = true;                     // accepts POST /api/update (firmware 1.10+)
-  d["sketch"] = ESP.getSketchSize();
-  d["sketchFree"] = ESP.getFreeSketchSpace();
+  d["sketch"] = sketchSize;
+  d["sketchFree"] = sketchFree;
   d["psram"] = ESP.getPsramSize();
   JsonArray pins = d["pins"].to<JsonArray>();   // GPIOs the app may offer for LED strings
   for (int p = 0; p <= 48; p++) if (validPin(p)) pins.add(p);
@@ -588,6 +593,8 @@ void setup() {
   settingsLoad();
   hostName = hostFromName(cfg.name);
   fxInit();
+  sketchSize = ESP.getSketchSize();      // slow (reads the whole image), so once, before the lights start
+  sketchFree = ESP.getFreeSketchSpace();
   ledsBegin();           // lights come on straight away with the last used effect
 
   prefs.begin("wifi", true);
