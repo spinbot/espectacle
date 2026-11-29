@@ -53,6 +53,27 @@ export class Scheduler {
   start() {
     setInterval(() => this.tick().catch(e => console.error('scheduler:', e)), 5000);
     setTimeout(() => this.tick().catch(() => {}), 3000);
+    setInterval(() => this.geometryForReturning().catch(e => console.error('geometry:', e)), 5000);
+  }
+
+  private geoSeen = new Set<string>();
+  /**
+   * A controller that was offline (unplugged, power cut, new firmware) when the layout changed gets the
+   * current geometry as soon as it is back, so its own effects use the layout as it is now. Only sent
+   * when its copy is out of date.
+   */
+  private async geometryForReturning() {
+    if (this.busy) return;                       // a show is (re)starting and sends geometry itself; try again next time
+    const data = this.project();
+    const online = data.controllers.filter(c => this.controllers.status.has(c.id));
+    const back = online.filter(c => !this.geoSeen.has(c.id));
+    this.geoSeen = new Set(online.map(c => c.id));
+    if (!back.length) return;
+    const layout = computeLayout(data);
+    for (const c of back) {
+      try { await this.sendGeometry(c.id, c.host, layout); }
+      catch (e) { this.geoSeen.delete(c.id); console.error(`geometry: ${c.name}:`, (e as Error).message); }
+    }
   }
 
   status(): ScheduleStatus {
@@ -98,14 +119,41 @@ export class Scheduler {
    */
   syncGeometry() {
     clearTimeout(this.geoTimer);
+    this.geoPending = true;
     this.geoTimer = setTimeout(async () => {
-      const data = this.project();
-      const layout = computeLayout(data);
-      for (const c of data.controllers) {
-        if (!this.controllers.status.has(c.id)) continue;
-        try { await this.sendGeometry(c.id, c.host, layout); } catch (e) { console.error(`geometry: ${c.name}:`, (e as Error).message); }
-      }
+      try {
+        const data = this.project();
+        const layout = computeLayout(data);
+        for (const c of data.controllers) {
+          if (!this.controllers.status.has(c.id)) continue;
+          try { await this.sendGeometry(c.id, c.host, layout); } catch (e) { console.error(`geometry: ${c.name}:`, (e as Error).message); }
+        }
+      } finally { this.geoPending = false; }
     }, 2000);
+  }
+  private geoPending = false;
+
+  /**
+   * Whether each controller holds the current LED positions (for the website's status line):
+   * current, old (out of date: a send failed, or it was set by an app with a different copy), offline
+   * (gets them when it is back), or none (no mapped LEDs). `sending` while a change is on its way.
+   */
+  geometryStatus(): { sending: boolean; controllers: Record<string, 'current' | 'old' | 'offline' | 'none'> } {
+    const data = this.project();
+    const layout = computeLayout(data);
+    const out: Record<string, 'current' | 'old' | 'offline' | 'none'> = {};
+    for (const c of data.controllers) {
+      const id = this.geometryId(c.id, layout);
+      if (id == null) out[c.id] = 'none';
+      else if (!this.controllers.status.has(c.id)) out[c.id] = 'offline';
+      else out[c.id] = this.controllers.status.get(c.id)?.geoId === id ? 'current' : 'old';
+    }
+    return { sending: this.geoPending, controllers: out };
+  }
+
+  private geometryId(cid: string, layout: Layout): number | null {
+    const g = layout.controllers.find(x => x.id === cid);
+    return g && g.geo.length ? fnv([g.base, ...g.geo.flat(), ...layout.zoneFrames]) : null;
   }
 
   /** Plays one show now (lights only), then goes back to the schedule or the normal look. */
@@ -288,8 +336,8 @@ export class Scheduler {
   /** Sends the LED geometry (as the app does) when the controller's copy is out of date. */
   private async sendGeometry(cid: string, host: string, layout: Layout) {
     const g = layout.controllers.find(x => x.id === cid);
-    if (!g || !g.geo.length) return;
-    const id = fnv([g.base, ...g.geo.flat(), ...layout.zoneFrames]);
+    const id = this.geometryId(cid, layout);
+    if (!g || id == null) return;
     if (this.controllers.status.get(cid)?.geoId === id) return;
     for (let offset = 0; offset < g.geo.length; offset += 60) {
       const end = Math.min(offset + 60, g.geo.length);

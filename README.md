@@ -159,6 +159,11 @@ importing), and hosts a website with the yard in 3D – the LiDAR scan plus ever
 previews the built-in effects exactly as the controllers render them and can send them to the
 real lights. Shows can be edited there too, with the music and a live 3D preview. In the app: **Controllers → Server sync**.
 
+Layout changes made on the website (prop positions, shapes, wiring, fine-tuned LEDs) reach the controllers
+by themselves about 2 s after you stop editing, so their own effects use the new layout. The status line
+at the bottom says *Updating the lights…* and then *✓ Lights updated*. A controller that was offline gets
+the new positions as soon as it is back.
+
 While editing a show on the website, **💡 On the lights** puts the preview on the real lights as you
 scrub and play: the browser draws every frame and the server sends it to the controllers (DDP takeover,
 like xLights), so it works with any firmware that has DDP and nothing needs uploading. The music plays

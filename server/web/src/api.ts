@@ -32,6 +32,7 @@ export const api = {
   },
   status: () => json<Record<string, { name?: string; ip?: string; fw?: string; ddp?: boolean }>>('/api/status'),
   scheduleStatus: () => json<ScheduleStatus>('/api/schedule/status'),
+  geometryStatus: () => json<{ sending: boolean; controllers: Record<string, 'current' | 'old' | 'offline' | 'none'> }>('/api/geometry/status'),
   schedulePause: () => json<ScheduleStatus>('/api/schedule/pause', { method: 'POST' }),
   scheduleResume: () => json<ScheduleStatus>('/api/schedule/resume', { method: 'POST' }),
   setLights: (s: LightState) =>

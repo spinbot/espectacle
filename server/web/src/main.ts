@@ -400,7 +400,39 @@ async function save() {
   } finally {
     saving = false;
     setSync();
+    watchGeometry();
   }
+}
+
+// ---- whether the controllers have the current LED positions (shown after "Saved") ----
+let geoHtml = '', geoTimer = 0, geoUntil = 0;
+async function pollGeometry() {
+  try {
+    const g = await api.geometryStatus();
+    const name = (id: string) => data?.controllers.find(c => c.id === id)?.name ?? id;
+    const ids = Object.keys(g.controllers).filter(id => g.controllers[id] !== 'none');
+    const of = (st: string) => ids.filter(id => g.controllers[id] === st);
+    const off = of('offline'), old = of('old');
+    const offNote = off.length ? ` (${off.length} offline: ${off.length === 1 ? 'it gets' : 'they get'} them when back)` : '';
+    if (!ids.length) geoHtml = '';
+    else if (g.sending) geoHtml = ' · <span class="geo">Updating the lights…</span>';
+    else if (old.length) geoHtml = ` · <span class="geo warn" title="${escapeHtml(old.map(name).join(', '))}">${old.length === ids.length - off.length ? 'Lights' : `${old.length} controller${old.length === 1 ? '' : 's'}`} not updated</span>`;
+    else if (off.length === ids.length) geoHtml = ` · <span class="geo">Lights offline: they get the positions when back</span>`;
+    else geoHtml = ` · <span class="geo ok" title="${escapeHtml(of('current').map(name).join(', '))}">✓ Lights updated${offNote}</span>`;
+    setSync();
+    return g.sending || old.length > 0;
+  } catch { return false; }
+}
+
+/** After a save: check every second for a while, so "Updating the lights…" turns into "✓ Lights updated" promptly. */
+function watchGeometry() {
+  geoUntil = Date.now() + 20000;
+  clearTimeout(geoTimer);
+  const step = async () => {
+    const busy = await pollGeometry();
+    if (busy && Date.now() < geoUntil) geoTimer = window.setTimeout(step, 1000);
+  };
+  void step();
 }
 
 function watchForChanges() {
@@ -431,6 +463,7 @@ async function pollStatus() {
       d.title = `${c.name} – ${st[c.id] ? 'online' : 'offline'}`;
       dots.appendChild(d);
     }
+    if (Date.now() > geoUntil) await pollGeometry();
   } catch { /* shown on next poll */ }
   setTimeout(pollStatus, 5000);
 }
@@ -440,7 +473,7 @@ function setSync(note?: string) {
   if (note !== undefined) syncNote = note;
   const leds = data ? layout?.placed.length ?? 0 : 0;
   $('sync').innerHTML = (syncNote ? `<span class="banner">${escapeHtml(syncNote)}</span><br>` : '') +
-    `${dirty || saving ? 'Saving…' : `Saved · revision ${revision}`} · ${leds} mapped LEDs`;
+    `${dirty || saving ? 'Saving…' : `Saved · revision ${revision}`} · ${leds} mapped LEDs${dirty || saving ? '' : geoHtml}`;
 }
 
 const TAB_TITLES: Record<string, string> = { look: 'Look', plants: 'Props', shows: 'Shows', schedule: 'Schedule', devices: 'Devices', settings: 'Settings' };

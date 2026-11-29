@@ -162,6 +162,7 @@ export function makeApp() {
 
   // ---- controllers ----
   app.get('/api/status', (_req, res) => { res.json(Object.fromEntries(controllers.status)); });
+  app.get('/api/geometry/status', (_req, res) => { res.json(scheduler.geometryStatus()); });
   app.get('/api/schedule/status', (_req, res) => { res.json(scheduler.status()); });
   app.post('/api/schedule/pause', async (_req, res) => { await scheduler.pause(); res.json(scheduler.status()); });
   app.post('/api/schedule/resume', async (_req, res) => { await scheduler.resume(); res.json(scheduler.status()); });
