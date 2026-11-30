@@ -22,11 +22,15 @@ export class LedEditor {
   private anchor = -1;                                      // the other end of a straight run
   private timer = 0;
   private stopped = false;
+  private alone = true;                                     // show only this prop in the 3D view
+  private before: ReturnType<YardView['saveView']>;          // the view to go back to when done
 
   constructor(private host: LedEditHost, readonly plant: Plant, private box: HTMLElement, private ended: () => void) {
     host.view.onClick = (x, y) => this.pick(x, y);
     document.addEventListener('keydown', this.keys, true);
     this.timer = window.setInterval(() => this.light(), 800);   // the controller takeover lasts 2.5 s
+    this.before = host.view.saveView();
+    host.view.setFocus(plant.id);
     this.render();
     // Look at the prop from its front (where it was scanned from), filling the view.
     const th = plant.rotation * Math.PI / 180;
@@ -39,6 +43,8 @@ export class LedEditor {
     if (this.host.view.onClick) this.host.view.onClick = undefined;
     this.host.view.setMarker(null);
     this.host.view.setMarker(null, 1);
+    this.host.view.setFocus(null);
+    this.host.view.flyTo(this.before);
     document.removeEventListener('keydown', this.keys, true);
     clearInterval(this.timer);
     this.box.innerHTML = '';
@@ -204,6 +210,10 @@ export class LedEditor {
       <p class="hint">Click an LED of this prop in the 3D view. It lights up white on the real prop (the rest of its
         controller goes dark while you edit) and gets a yellow ring here. Move it with the arrows: they follow the view,
         so ← moves it left as you see it.</p>
+      <label class="toggle"><input type="checkbox" data-alone ${this.alone ? 'checked' : ''}> Show only this prop</label>
+      ${this.alone ? `<p class="hint legend"><span style="color:#40e673">●</span> scanned or set by hand
+        <span style="color:#ffd91a">●</span> one view + LiDAR <span style="color:#ff8c26">●</span> between neighbours
+        <span style="color:#f24d4d">●</span> guessed</p>` : ''}
       ${led ? `
       <div class="row"><button data-prev title="Previous LED ([)">‹</button><b>LED <input data-goto type="number" min="1" max="${map.leds.length}" value="${this.sel + 1}" title="Go to LED number"> of ${map.leds.length}</b>
         <button data-next title="Next LED (])">›</button> <span class="sub" data-q></span></div>
@@ -224,6 +234,11 @@ export class LedEditor {
         Moved LEDs count as good (green), so a partial scan in the app leaves them alone.</p></div>`;
     const q = <T extends Element = HTMLElement>(s: string) => this.box.querySelector<T>(s);
     q<HTMLButtonElement>('[data-done]')!.onclick = () => this.stop();
+    q<HTMLInputElement>('[data-alone]')!.onchange = e => {
+      this.alone = (e.target as HTMLInputElement).checked;
+      this.host.view.setFocus(this.alone ? this.plant.id : null);
+      this.render();
+    };
     q<HTMLButtonElement>('[data-undo]')!.onclick = () => this.undoLast();
     if (led) {
       q<HTMLButtonElement>('[data-prev]')!.onclick = () => this.select(this.sel - 1);

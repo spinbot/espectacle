@@ -185,7 +185,9 @@ function rebuildLayout() {
     for (const m of p.map.leds) ghost.push(m.x * cs + m.z * sn + p.x, m.y + p.y, -m.x * sn + m.z * cs + p.z);
   }
   view.setGhosts(new Float32Array(ghost));
-  view.setLEDs(layout.placed.map(p => ({ x: p.yard[0], y: p.yard[1], z: p.yard[2] })));
+  const plantOf = new Map(data.plants.map(p => [p.id, p]));
+  view.setLEDs(layout.placed.map(p => ({ x: p.yard[0], y: p.yard[1], z: p.yard[2], plant: p.plantID,
+    q: plantOf.get(p.plantID)?.map?.leds[p.ledIndex]?.quality ?? 3 })));
   view.setPlantRings(data.plants.map((p, i) => ({ p, i })).filter(({ p }) => mapIsCurrent(data, p))
     .map(({ p, i }) => ({ x: p.x, y: p.y, z: p.z, r: p.map!.radius, color: plantColor(i) })));
   $('empty').hidden = ledCount > 0;

@@ -426,7 +426,10 @@ this angle; LED positions and prop placements don't change.
 - Every map (scanned, drawn or cloned) is valid whenever the prop's LED count matches, whichever
   controllers, strings or ranges feed it.
 - **Fine-tune LED positions** (website, Props tab → open a scanned prop): the view flies to the prop,
-  seen from the side it was scanned from, filling the screen. Click an LED in the 3D view –
+  seen from the side it was scanned from, filling the screen, and shows only that prop: each LED as a
+  small dot (sized to the gap between its neighbours, so you can zoom right in) coloured by how good its
+  position is – green scanned or set by hand, yellow one view + LiDAR, orange between neighbours, red
+  guessed. Untick *Show only this prop* to see the rest; *Done* goes back to the view you had. Click an LED in the 3D view –
   it lights up white on the real prop and gets a yellow ring – then nudge it with the arrow buttons
   (they follow the view: ← is left as you see it; Further/Closer move it away or towards you) or type
   its X/Y/Z. Keys: `[` `]` previous/next LED, Alt+arrows to move, Alt+Shift+↑/↓ further/closer,

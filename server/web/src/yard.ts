@@ -2,7 +2,11 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
-export interface LEDPoint { x: number; y: number; z: number }
+/** An LED dot: where it is, and (for showing one prop on its own) whose it is and how good its position is. */
+export interface LEDPoint { x: number; y: number; z: number; plant?: string; q?: number }
+
+/** Position quality colours while one prop is shown on its own (QUALITY in ledit.ts): guessed … good. */
+const QUALITY_RGB = [[0.95, 0.3, 0.3], [1, 0.55, 0.15], [1, 0.85, 0.1], [0.25, 0.9, 0.45]];
 
 export class YardView {
   readonly renderer: THREE.WebGLRenderer;
@@ -27,6 +31,9 @@ export class YardView {
   private camMesh?: THREE.Object3D;
   private ghosts?: THREE.Points;
   private markers: THREE.Sprite[] = [];
+  private points: LEDPoint[] = [];
+  /** One prop shown on its own (LED editing): its id, and its LEDs' slots. */
+  private focus: { plant: string; slots: Set<number>; size: number } | null = null;
   /** While set, a plain click on the view (not a drag) is passed here (LED position editing). */
   onClick?: (clientX: number, clientY: number) => void;
   /**
@@ -130,6 +137,7 @@ export class YardView {
     // Dimmed so the LEDs stand out against the scan.
     const m = new THREE.PointsMaterial({ size: 0.02, vertexColors: true, color: 0x8a92a0, transparent: true, opacity: this.scanLevel, depthWrite: false });
     this.area = new THREE.Points(g, m);
+    this.area.visible = this.scanLevel > 0.001 && !this.focus;
     this.scene.add(this.area);
     if (!this.framed && positions.length) this.frame(positions);
   }
@@ -157,13 +165,73 @@ export class YardView {
     }));
     this.scene.add(this.halo, this.leds);
     this.ledPos = pos;
+    this.points = points;
+    if (this.focus) this.applyFocus(this.focus.plant);
     if (!this.framed && points.length) this.frame(pos);
+  }
+
+  /**
+   * Shows only one prop's LEDs (null: everything again), each drawn small enough to stay apart from its
+   * neighbours and coloured by how good its position is, without the yard scan, the rings or the glow.
+   * Lets the camera come close enough to tell neighbouring LEDs apart on a small prop.
+   */
+  setFocus(plant: string | null) {
+    if (plant) this.applyFocus(plant);
+    else if (this.focus) {
+      this.focus = null;
+      if (this.leds) (this.leds.material as THREE.PointsMaterial).size = 0.1;
+      if (this.halo) this.halo.visible = true;
+      this.rings.visible = this.frontMarker.visible = true;
+      if (this.ghosts) this.ghosts.visible = true;
+      this.setScanLevel(this.scanLevel);
+      this.camera.near = 0.05;
+      this.camera.updateProjectionMatrix();
+    }
+  }
+
+  /** The prop shown on its own, if any. */
+  get focusedPlant() { return this.focus?.plant ?? null; }
+
+  private applyFocus(plant: string) {
+    const slots = new Set<number>();
+    this.points.forEach((p, i) => { if (p.plant === plant) slots.add(i); });
+    // Dot size: a bit over half the usual distance to the nearest neighbour (sampled on big props).
+    const mine = [...slots].map(i => this.points[i]);
+    const step = Math.max(1, Math.floor(mine.length / 400));
+    const gaps: number[] = [];
+    for (let a = 0; a < mine.length; a += step) {
+      let best = Infinity;
+      for (let b = 0; b < mine.length; b++) {
+        if (a === b) continue;
+        const d = Math.hypot(mine[a].x - mine[b].x, mine[a].y - mine[b].y, mine[a].z - mine[b].z);
+        if (d > 1e-4 && d < best) best = d;
+      }
+      if (best < Infinity) gaps.push(best);
+    }
+    gaps.sort((x, y) => x - y);
+    const gap = gaps.length ? gaps[gaps.length >> 1] : 0.05;
+    const size = Math.min(Math.max(gap * 0.6, 0.003), 0.1);
+    this.focus = { plant, slots, size };
+    if (this.leds) (this.leds.material as THREE.PointsMaterial).size = size;
+    if (this.halo) this.halo.visible = false;
+    this.rings.visible = this.frontMarker.visible = false;
+    if (this.ghosts) this.ghosts.visible = false;
+    if (this.area) this.area.visible = false;
+    this.camera.near = 0.005;                      // close enough to look at LEDs a centimetre apart
+    this.camera.updateProjectionMatrix();
   }
 
   /** RGB 0..255 per LED, already scaled for brightness. Unlit LEDs stay faintly visible. */
   setColors(rgb: Float32Array) {
     if (!this.ledColors) return;
     const a = this.ledColors.array as Float32Array;
+    if (this.focus) {
+      // One prop on its own: its LEDs in their quality colours, the rest not drawn (additive: black is invisible).
+      a.fill(0);
+      for (const i of this.focus.slots) a.set(QUALITY_RGB[this.points[i].q ?? 3] ?? QUALITY_RGB[3], i * 3);
+      this.ledColors.needsUpdate = true;
+      return;
+    }
     // Brighten each LED as a whole (LEDs look brighter in real life than on a screen), keeping its
     // colour: boost the brightest channel and scale the others with it, so reds stay red.
     for (let i = 0; i < a.length; i += 3) {
@@ -181,7 +249,7 @@ export class YardView {
     this.scanLevel = v;
     if (this.area) {
       (this.area.material as THREE.PointsMaterial).opacity = v;
-      this.area.visible = v > 0.001;
+      this.area.visible = v > 0.001 && !this.focus;
     }
   }
 
@@ -214,6 +282,7 @@ export class YardView {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     this.ghosts = new THREE.Points(g, new THREE.PointsMaterial({ size: 0.05, color: 0x64748b, transparent: true, opacity: 0.7, depthWrite: false }));
+    this.ghosts.visible = !this.focus;
     this.scene.add(this.ghosts);
   }
 
@@ -267,7 +336,7 @@ export class YardView {
     const ndc = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
     const ray = new THREE.Raycaster();
     ray.setFromCamera(ndc, this.camera);
-    ray.params.Points = { threshold: 0.06 };
+    ray.params.Points = { threshold: this.focus ? this.focus.size : 0.06 };
     const objs = [this.leds, this.area].filter((o): o is THREE.Points => !!o && o.visible);
     let hit = ray.intersectObjects(objs, false)[0]?.point;
     if (!hit) {
@@ -398,6 +467,13 @@ export class YardView {
     d *= 1.12;                                                 // a little margin
     this.flight = { t0: performance.now(), fromPos: this.camera.position.clone(), fromTarget: this.controls.target.clone(),
       toPos: c.clone().addScaledVector(back, d), toTarget: c };
+  }
+
+  /** Where the camera is and what it looks at, to come back to with flyTo. */
+  saveView() { return { pos: this.camera.position.clone(), target: this.controls.target.clone() }; }
+  flyTo(v: { pos: THREE.Vector3; target: THREE.Vector3 }) {
+    this.flight = { t0: performance.now(), fromPos: this.camera.position.clone(), fromTarget: this.controls.target.clone(),
+      toPos: v.pos.clone(), toTarget: v.target.clone() };
   }
 
   /** Index of the point nearest the pointer on screen (within `maxPx`), nearer the camera on ties; -1: none. */
