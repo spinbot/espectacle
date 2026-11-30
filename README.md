@@ -388,9 +388,17 @@ seconds, rgb}`, `DELETE /api/ha/message`, `POST /api/ha/show {show}`, `POST /api
 Website → Schedule tab. Each schedule has days, a start and end time (an end at or before the start runs
 past midnight), a list of shows played in order and looped, and what happens at the end (all LEDs off,
 or back to the normal look). The server runs them, so neither the app nor a browser needs to be open:
-it sends the geometry if needed, uploads each show and starts every controller together. Lights only –
-no music. Times are in the time zone of the browser that last edited them. "Stop until this one ends"
+it sends the geometry if needed, uploads each show and starts every controller together. Times are in the time zone of the browser that last edited them. "Stop until this one ends"
 pauses the running schedule until its end time. Status: `GET /api/schedule/status`.
+
+**Music on speakers** (website → Settings): the server can play a show's music on a Home Assistant media
+player (Sonos, Google/Nest, AirPlay – anything Home Assistant can play a link on) for schedules and for
+shows started from Home Assistant. Pick the speaker (as an add-on it finds Home Assistant by itself; in
+Docker give it Home Assistant's address and a long-lived access token), and set *This server's address*
+under Firmware builds, which is where the speaker fetches the song. Speakers take a second or two to
+start, so the lights wait for the speaker and follow where it says the song is, and check again a few
+seconds in. If it's still out, use *Lights delay for this speaker* (each show's own Lights delay adds to
+it). If the speaker can't be reached, the show plays without music and the Schedule tab says why.
 
 ## Yard: street direction
 

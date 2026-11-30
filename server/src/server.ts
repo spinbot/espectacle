@@ -21,6 +21,7 @@ import { Media } from './media.js';
 import { Settings } from './settings.js';
 import { Actions } from './actions.js';
 import { HomeAssistant } from './homeassistant.js';
+import { Speakers } from './speakers.js';
 import { Firmware, compareVersions } from './firmware.js';
 import { Builder } from './builder.js';
 import { request } from './controllers.js';
@@ -53,7 +54,8 @@ builder.onDone = job => {
 };
 const timeZone = () => settings.get().timeZone !== 'UTC' ? settings.get().timeZone : storage.get().data.schedule?.timeZone ?? 'UTC';
 const streamer = new Streamer(() => storage.get().data, media, timeZone, controllers);
-const scheduler = new Scheduler(() => storage.get().data, controllers, streamer);
+const speakers = new Speakers(settings);
+const scheduler = new Scheduler(() => storage.get().data, controllers, streamer, speakers);
 const actions = new Actions(storage, controllers, scheduler, streamer, settings, () => announce());
 const homeAssistant = new HomeAssistant(settings, actions);
 
@@ -96,6 +98,15 @@ export function makeApp() {
     } else {
       found.set(id, { id, ip, name: String(b.name ?? id).slice(0, 40), fw: String(b.fw ?? ''), board: String(b.board ?? ''), seen: Date.now() });
     }
+  });
+
+  // Music for a Home Assistant speaker: no password (speakers can't send one), so each link is signed
+  // for its one file with a key that stays on the server (speakers.ts).
+  app.get('/music/:sig/:name', (req, res) => {
+    let file: string;
+    try { file = storage.audioPath(req.params.name); } catch { res.status(400).end(); return; }
+    if (!speakers.verify(req.params.sig, req.params.name)) { res.status(403).end(); return; }
+    res.sendFile(file, err => { if (err && !res.headersSent) res.status(404).end(); });
   });
 
   app.use('/api', auth.middleware);
@@ -388,6 +399,12 @@ export function makeApp() {
   app.post('/api/ha/show', express.json(), act(b => actions.playShow(String(b.show ?? b.name ?? b.id ?? ''))));
   app.post('/api/ha/show/stop', act(() => actions.stopShow()));
   app.post('/api/ha/schedules', express.json(), act(b => actions.setSchedules(b.enabled !== false)));
+
+  // ---- music on a Home Assistant speaker ----
+  app.get('/api/speakers', async (_req, res) => {
+    try { res.json({ addon: speakers.addon, players: await speakers.players() }); }
+    catch (e) { res.json({ addon: speakers.addon, players: [], error: (e as Error).message }); }
+  });
 
   // ---- online effects ----
   app.get('/api/media', async (_req, res) => { res.json(await media.list()); });

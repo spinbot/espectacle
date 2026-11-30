@@ -65,12 +65,14 @@ interface Settings {
   mqtt: { enabled: boolean; host: string; port: number; username: string; password: string; prefix: string };
   messages: { plants: string[]; seconds: number; color: number; scale: number };
   build: { wifiSsid: string; wifiPassword: string; serverUrl: string };
+  music: { enabled: boolean; haUrl: string; token: string; entity: string; volume: number; delayMs: number };
 }
 const defaults = (): Settings => ({
   timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
   mqtt: { enabled: false, host: '', port: 1883, username: '', password: '', prefix: 'homeassistant' },
   messages: { plants: [], seconds: 30, color: 0xffffff, scale: 128 },
   build: { wifiSsid: '', wifiPassword: '', serverUrl: '' },
+  music: { enabled: false, haUrl: '', token: '', entity: '', volume: -1, delayMs: 0 },
 });
 function merge<T>(base: T, v: unknown): T {
   if (!v || typeof v !== 'object') return base;
@@ -84,6 +86,7 @@ const settings = (): Settings => { try { return merge(defaults(), JSON.parse(loa
 const publicSettings = () => {
   const s = settings();
   return { ...s, mqtt: { ...s.mqtt, password: '', passwordSet: !!s.mqtt.password }, build: { ...s.build, wifiPassword: '', wifiPasswordSet: !!s.build.wifiPassword },
+    music: { ...s.music, token: '', tokenSet: !!s.music.token },
     mqttStatus: s.mqtt.enabled ? 'Not connected: the demo has no server to connect from.' : '' };
 };
 
@@ -204,11 +207,13 @@ async function handle(method: string, path: string, init?: RequestInit): Promise
   if (p === '/api/settings' && method === 'PUT') {
     const u = await bodyJson(init), cur = settings(), next = merge(structuredClone(cur), u);
     if (u.mqtt && !u.mqtt.password) next.mqtt.password = cur.mqtt.password;
+    if (u.music && !u.music.token) next.music.token = cur.music.token;
     if (u.build && !u.build.wifiPassword && u.build.wifiSsid === cur.build.wifiSsid) next.build.wifiPassword = cur.build.wifiPassword;
     store('settings', JSON.stringify(next));
     return ok(publicSettings());
   }
   if (p.startsWith('/api/ha/')) return ok();
+  if (p === '/api/speakers') return ok({ addon: false, players: [], error: 'Speakers need a real ESPectacle server – this is the demo.' });
 
   // music for shows (kept in IndexedDB); videos need the server's ffmpeg
   if ((m = /^\/api\/audio\/(.+)$/.exec(p))) {

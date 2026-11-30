@@ -36,7 +36,8 @@ export function renderSchedules(box: HTMLElement, host: ScheduleHost) {
     <div class="sched-status" data-status></div>
     <label class="toggle"><input type="checkbox" data-master ${st?.enabled !== false ? 'checked' : ''}> Run schedules</label>
     <p class="hint">During a schedule's times the server plays its shows on the real lights, one after another,
-      looping until the end time. Lights only – no music. Times are in ${esc(st?.timeZone ?? browserZone())}.
+      looping until the end time. The music plays on a Home Assistant speaker if one is set up (Settings → Music on
+      speakers); otherwise lights only. Times are in ${esc(st?.timeZone ?? browserZone())}.
       If schedules overlap, the first one in the list wins.</p>
     <div data-list></div>
     <button data-add>+ Add schedule</button>`;

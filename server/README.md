@@ -98,6 +98,7 @@ when an app next syncs.
 | GET/PUT | `/area` | yard scan (the app's `area.bin` format) |
 | GET | `/audio` | music files on the server |
 | GET/PUT | `/audio/<name>` | one music file |
+| GET | `/speakers` | Home Assistant media players (Settings → Music on speakers). The speaker fetches songs from `/music/<signature>/<file>` (outside `/api`, no password: each link is signed for its one file with a key kept on the server) |
 | GET | `/status` | latest `/api/info` from each controller |
 | POST | `/lights/state` | send a look to every controller |
 | GET | `/backup` | everything the server keeps as one `.tar.gz` (project, settings incl. passwords, yard scan, music, videos, firmware) |

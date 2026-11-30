@@ -2,6 +2,7 @@
 // password stays on the server): <data>/settings.json.
 import { promises as fs } from 'fs';
 import path from 'path';
+import crypto from 'crypto';
 
 export interface ServerSettings {
   timeZone: string;                  // for countdowns (set from the browser that saves the settings)
@@ -9,6 +10,12 @@ export interface ServerSettings {
   messages: { plants: string[]; seconds: number; color: number; scale: number };
   /** Baked into firmware built here (Devices → Build). */
   build: { wifiSsid: string; wifiPassword: string; serverUrl: string };
+  /**
+   * Music for shows the server plays, on a Home Assistant media player (speakers.ts). haUrl and token
+   * only outside the add-on. volume 0–100, or -1 to leave it. delayMs: lights later (+) or earlier (-)
+   * than this speaker says it is. key signs the music links (never sent to the website).
+   */
+  music: { enabled: boolean; haUrl: string; token: string; entity: string; volume: number; delayMs: number; key: string };
 }
 
 export const defaultSettings = (): ServerSettings => ({
@@ -16,6 +23,7 @@ export const defaultSettings = (): ServerSettings => ({
   mqtt: { enabled: false, host: '', port: 1883, username: '', password: '', prefix: 'homeassistant' },
   messages: { plants: [], seconds: 30, color: 0xffffff, scale: 128 },
   build: { wifiSsid: '', wifiPassword: '', serverUrl: '' },
+  music: { enabled: false, haUrl: '', token: '', entity: '', volume: -1, delayMs: 0, key: '' },
 });
 
 export class Settings {
@@ -30,13 +38,17 @@ export class Settings {
       const v = JSON.parse(await fs.readFile(this.file, 'utf8'));
       this.value = merge(defaultSettings(), v);
     } catch { /* first run */ }
+    if (!this.value.music.key) await this.put({ music: { ...this.value.music, key: crypto.randomBytes(24).toString('hex') } });
   }
 
   get(): ServerSettings { return this.value; }
 
   /** The settings without the MQTT password (for the website). */
-  public_(): ServerSettings & { mqtt: { passwordSet: boolean }; build: { wifiPasswordSet: boolean } } {
-    const v = structuredClone(this.value) as ServerSettings & { mqtt: { passwordSet: boolean }; build: { wifiPasswordSet: boolean } };
+  public_(): ServerSettings & { mqtt: { passwordSet: boolean }; build: { wifiPasswordSet: boolean }; music: { tokenSet: boolean } } {
+    const v = structuredClone(this.value) as ServerSettings & { mqtt: { passwordSet: boolean }; build: { wifiPasswordSet: boolean }; music: { tokenSet: boolean } };
+    v.music.tokenSet = !!this.value.music.token;
+    v.music.token = '';
+    v.music.key = '';
     v.mqtt.passwordSet = !!this.value.mqtt.password;
     v.mqtt.password = '';
     v.build.wifiPasswordSet = !!this.value.build.wifiPassword;
@@ -48,6 +60,8 @@ export class Settings {
   async put(update: Partial<ServerSettings>) {
     const next = merge(structuredClone(this.value), update);
     if (update.mqtt && !update.mqtt.password) next.mqtt.password = this.value.mqtt.password;
+    if (update.music && !update.music.token) next.music.token = this.value.music.token;
+    if (update.music) next.music.key = this.value.music.key || next.music.key;
     if (update.build && !update.build.wifiPassword && update.build.wifiSsid === this.value.build.wifiSsid) next.build.wifiPassword = this.value.build.wifiPassword;
     this.value = next;
     await fs.writeFile(this.file, JSON.stringify(next, null, 2), { mode: 0o600 });
@@ -57,6 +71,7 @@ export class Settings {
   /** Replaces every setting (restoring a backup), passwords included. */
   async replace(v: unknown) {
     const next = merge(defaultSettings(), v);
+    if (!next.music.key) next.music.key = this.value.music.key;
     this.value = next;
     await fs.writeFile(this.file, JSON.stringify(next, null, 2), { mode: 0o600 });
     for (const l of this.listeners) l(next);

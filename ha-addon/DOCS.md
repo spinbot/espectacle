@@ -20,6 +20,8 @@ props, backup and restore, and building and updating controller firmware.
    ready-made images on the project's GitHub releases page.
 4. **Settings → Home Assistant**: point MQTT at your broker (e.g. `core-mosquitto`, port 1883) and
    ESPectacle appears as a device with a light, a show picker and more.
+5. **Settings → Music on speakers**: pick a Home Assistant speaker and schedules play the shows' music
+   on it, with the lights following the speaker.
 
 Everything is stored in the add-on's data folder and included in Home Assistant backups, apart from the
 ESP32 toolchain. ESPectacle's own **Settings → Backup & restore** works too.

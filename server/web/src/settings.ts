@@ -1,11 +1,13 @@
 // The Settings tab: Home Assistant (MQTT discovery and REST) and messages.
 import type { AppData } from '../../shared/project.js';
+import { showsOf } from '../../shared/show.js';
 
 interface ServerSettings {
   timeZone: string;
   mqtt: { enabled: boolean; host: string; port: number; username: string; password: string; prefix: string; passwordSet?: boolean };
   messages: { plants: string[]; seconds: number; color: number; scale: number };
   build: { wifiSsid: string; wifiPassword: string; serverUrl: string; wifiPasswordSet?: boolean };
+  music: { enabled: boolean; haUrl: string; token: string; entity: string; volume: number; delayMs: number; tokenSet?: boolean };
   mqttStatus?: string;
 }
 
@@ -48,6 +50,31 @@ export async function renderSettings(box: HTMLElement, data: () => AppData) {
       <input data-b="serverUrl" placeholder="http://192.168.1.20:8080" value="${esc(s.build.serverUrl || (/^(localhost|127\.)/.test(location.hostname) ? '' : location.origin))}"></label>
     <p class="hint">Your Mac's network address, not localhost (System Settings → Wi-Fi → Details). Leave empty to skip the hello.</p>
     <div class="row"><button data-save-build>Save</button> <span class="sub" data-build-status></span></div>
+
+    <h2>Music on speakers</h2>
+    <p class="hint">Shows the server plays – schedules, and shows started from Home Assistant – play their music on a
+      Home Assistant speaker (Sonos, Google/Nest, AirPlay…). The speaker fetches the song from this server's address
+      (Firmware builds, above), and the lights follow where the speaker says the song is. Not for shows played from
+      the app, which plays the music itself.</p>
+    <label class="toggle"><input type="checkbox" data-u="enabled" ${s.music.enabled ? 'checked' : ''}> Play the music on a speaker</label>
+    <div class="grid2" data-ha-login>
+      <label class="field">Home Assistant address <input data-u="haUrl" placeholder="http://homeassistant.local:8123" value="${esc(s.music.haUrl)}"></label>
+      <label class="field">Long-lived access token <input data-u="token" type="password" autocomplete="new-password" placeholder="${s.music.tokenSet ? '(unchanged)' : 'Profile → Security → Create token'}"></label>
+    </div>
+    <div class="grid2">
+      <label class="field">Speaker <select data-u="entity"><option value="${esc(s.music.entity)}">${esc(s.music.entity || '(loading…)')}</option></select></label>
+      <label class="field">Volume <select data-u="volume">${[-1, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100].map(v =>
+        `<option value="${v}" ${v === s.music.volume ? 'selected' : ''}>${v < 0 ? 'Leave as it is' : v + '%'}</option>`).join('')}</select></label>
+    </div>
+    <label class="slider">Lights delay for this speaker: <span data-delayv>${s.music.delayMs}</span> ms
+      <input data-u="delayMs" type="range" min="-1000" max="2000" step="10" value="${s.music.delayMs}"></label>
+    <p class="hint">If the lights are ahead of the music, move it right; behind, left. Each show's own Lights delay
+      adds to this.</p>
+    <div class="row"><button data-save-music>Save</button> <span class="sub" data-music-status></span></div>
+    <div class="grid2">
+      <label class="field">Try it with <select data-test-show>${showsOf(d).filter(x => x.audioFile).map(x => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('') || '<option value="">(no shows with music)</option>'}</select></label>
+      <div class="row" style="align-self:end"><button data-test-music class="secondary">Play</button><button data-stop-music class="secondary">Stop</button></div>
+    </div>
 
     <h2>Home Assistant</h2>
     <p class="hint">With MQTT, ESPectacle appears in Home Assistant by itself (MQTT discovery): a light (on/off, brightness,
@@ -123,6 +150,47 @@ export async function renderSettings(box: HTMLElement, data: () => AppData) {
     xhr.send(file);
   };
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+
+  // ---- music on speakers ----
+  const u = <T extends HTMLElement = HTMLInputElement>(k: string) => q<T>(`[data-u="${k}"]`);
+  const mst = q('[data-music-status]');
+  const loadPlayers = async () => {
+    const sel = u<HTMLSelectElement>('entity');
+    const was = sel.value;
+    try {
+      const r = await api<{ addon: boolean; players: { entity: string; name: string; state: string }[]; error?: string }>('/api/speakers');
+      q('[data-ha-login]').hidden = r.addon;        // the add-on reaches Home Assistant by itself
+      sel.innerHTML = '<option value="">(pick a speaker)</option>' + r.players.map(p =>
+        `<option value="${esc(p.entity)}">${esc(p.name)} (${esc(p.state)})</option>`).join('');
+      if (was && !r.players.some(p => p.entity === was)) sel.insertAdjacentHTML('beforeend', `<option value="${esc(was)}">${esc(was)} (not found)</option>`);
+      sel.value = was;
+      if (r.error && (s.music.enabled || s.music.haUrl || r.addon)) mst.textContent = r.error;
+    } catch (e) { mst.textContent = String((e as Error).message); }
+  };
+  void loadPlayers();
+  u('delayMs').oninput = () => { q('[data-delayv]').textContent = u('delayMs').value; };
+  const saveMusic = async () => {
+    await api('/api/settings', { method: 'PUT', body: JSON.stringify({ music: {
+      enabled: u('enabled').checked, haUrl: u('haUrl').value.trim(), token: u('token').value,
+      entity: u<HTMLSelectElement>('entity').value, volume: Number(u<HTMLSelectElement>('volume').value),
+      delayMs: Number(u('delayMs').value) } }) });
+    if (u('token').value) { u('token').value = ''; u('token').placeholder = '(unchanged)'; }
+  };
+  q<HTMLButtonElement>('[data-save-music]').onclick = async () => {
+    try { await saveMusic(); mst.textContent = 'Saved.'; await loadPlayers(); } catch (e) { mst.textContent = String((e as Error).message); }
+  };
+  q<HTMLButtonElement>('[data-test-music]').onclick = async () => {
+    const show = q<HTMLSelectElement>('[data-test-show]').value;
+    if (!show) return;
+    try {
+      await saveMusic();
+      mst.textContent = 'Starting…';
+      await api('/api/ha/show', { method: 'POST', body: JSON.stringify({ show }) });
+      const st = await api<{ message?: string | null }>('/api/schedule/status');
+      mst.textContent = st.message ?? 'Playing.';
+    } catch (e) { mst.textContent = String((e as Error).message); }
+  };
+  q<HTMLButtonElement>('[data-stop-music]').onclick = () => { void api('/api/ha/show/stop', { method: 'POST' }); mst.textContent = ''; };
   q<HTMLButtonElement>('[data-save-build]').onclick = async () => {
     const v = (k: string) => q<HTMLInputElement>(`[data-b="${k}"]`).value;
     const st = q('[data-build-status]');

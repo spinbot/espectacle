@@ -1,7 +1,8 @@
 // Runs the schedules (shared/schedule.ts): during a schedule's window, plays its shows on the real lights
 // one after another, looping; when the window ends, turns the lights off or back to the normal look.
 // Does what the app's ShowPlayer does (geometry, compile, upload, start every controller at the same
-// moment), but lights only: no music.
+// moment). With a Home Assistant speaker set up (speakers.ts), it plays the show's music there and lines
+// the lights up with where the speaker says the song is.
 import type { AppData } from '../shared/project.js';
 import { computeLayout, zoneOfPlantAt, type Layout } from '../shared/layout.js';
 import { compileShow, normaliseShow, showsOf, type Show, type Segment } from '../shared/show.js';
@@ -9,10 +10,13 @@ import { activeSchedule, nextStart, type Schedule, type ScheduleStatus } from '.
 import { Controllers, request } from './controllers.js';
 import { segmentTexts } from '../shared/textfx.js';
 import type { Streamer } from './streamer.js';
+import type { Speakers } from './speakers.js';
 
 const OTHER_ZONE = 31;
 const LEAD_MS = 1200;          // start shows this far ahead, so every controller is ready
 const GAP_MS = 300;             // pause between shows
+const REALIGN_MS = [4000, 12000];   // check the speaker's position again this long into the song
+const REALIGN_MIN = 120;        // and move the lights if they're this far out
 
 /** Same hash as the app's FNV1a (each Int as 8 little-endian bytes). */
 function fnv(values: Iterable<number>): number {
@@ -53,8 +57,31 @@ export class Scheduler {
   private online = new Set<string>();
   private message: string | null = null;
   private nextCache: { minute: number; value: ScheduleStatus['next'] } = { minute: -1, value: null };
+  private musicOn = false;                     // the speaker is playing a song we started
+  private realignTimers: NodeJS.Timeout[] = [];
 
-  constructor(private project: () => AppData, private controllers: Controllers, private streamer?: Streamer) {}
+  constructor(private project: () => AppData, private controllers: Controllers, private streamer?: Streamer, private speakers?: Speakers) {}
+
+  /** Runs `f` when the current show (and the pause after it) is over, following any realignment. */
+  private afterShow(f: () => void) {
+    clearTimeout(this.showTimer);
+    const wait = () => {
+      const left = (this.current?.endsAt ?? 0) + GAP_MS - Date.now();
+      if (left > 50) { this.showTimer = setTimeout(wait, left); return; }     // moved later by realign()
+      this.showTimer = undefined;
+      f();
+    };
+    const left = (this.current?.endsAt ?? Date.now() + 1000) + GAP_MS - Date.now();
+    this.showTimer = setTimeout(wait, Math.max(left, 0));
+  }
+
+  private stopMusic() {
+    this.realignTimers.forEach(clearTimeout);
+    this.realignTimers = [];
+    if (!this.musicOn) return;
+    this.musicOn = false;
+    void this.speakers?.stop();
+  }
 
   start() {
     setInterval(() => this.tick().catch(e => console.error('scheduler:', e)), 5000);
@@ -172,9 +199,8 @@ export class Scheduler {
       clearTimeout(this.showTimer);
       this.manual = show;
       this.current = null;
-      const cur = await this.startShow(normaliseShow(show));
-      const ends = cur ? cur.endsAt : Date.now() + 1000;
-      this.showTimer = setTimeout(() => { void this.manualEnded(); }, ends - Date.now() + GAP_MS);
+      await this.startShow(normaliseShow(show));
+      this.afterShow(() => { void this.manualEnded(); });
     } finally {
       this.busy = false;
     }
@@ -192,6 +218,7 @@ export class Scheduler {
     this.manual = null;
     this.current = null;
     this.streamer?.stopShow();
+    this.stopMusic();
     const data = this.project();
     if (activeSchedule(data.schedule, new Date())) { this.activeId = null; await this.tick(); return; }
     await Promise.allSettled(data.controllers.map(c => request(c.host, 'POST', '/api/state', this.controllers.stateBody(data.state))));
@@ -249,6 +276,7 @@ export class Scheduler {
   /** The window has ended (or was paused): lights off or back to the normal look. */
   private async finish(s: Schedule | null) {
     if (this.current) this.streamer?.stopShow();
+    this.stopMusic();
     clearTimeout(this.showTimer);
     const was = this.activeId;
     this.activeId = null;
@@ -271,19 +299,21 @@ export class Scheduler {
     if (!list.length) { this.message = 'None of this schedule\'s shows exist any more.'; return; }
     const at = this.current ? list.findIndex(x => x.id === this.current!.show.id) : -1;
     const show = normaliseShow(list[(at + 1) % list.length]);
-    const cur = await this.startShow(show);
-    const ends = cur ? cur.endsAt : Date.now() + 5000;
-    this.showTimer = setTimeout(() => this.advance(s.id), ends - Date.now() + GAP_MS);
+    await this.startShow(show);
+    this.afterShow(() => { void this.advance(s.id); });
   }
 
-  /** Compiles, loads and starts one show on every ready controller (lights only). */
+  /** Compiles, loads and starts one show on every ready controller, and its music on the speaker. */
   private async startShow(show: Show) {
+    this.realignTimers.forEach(clearTimeout);
+    this.realignTimers = [];
     const data = this.project();
     const layout = computeLayout(data);
     const segs = compileShow(show, data.plants, zoneOfPlantAt, OTHER_ZONE, layout.groupFrame);
     if (!segs.length) {
       this.message = `"${show.name}" is empty.`;
       this.current = { show, plain: { id: 0, ints: [], per: 19 }, text: null, t0: Date.now(), endsAt: Date.now() + 5000 };
+      this.stopMusic();
       return this.current;
     }
     const withDir = segs.some(x => x.dir);
@@ -312,13 +342,46 @@ export class Scheduler {
       await this.load(c.id, c.host, this.uploadFor(c.id, cur));
     }));
     cur.t0 = Date.now() + LEAD_MS;
+    // The music: start it, then start the lights from where the speaker says the song is.
+    let song: { zero: number; url: string; asked: number } | null = null;
+    if (this.speakers?.enabled && show.audioFile) {
+      try {
+        song = await this.speakers.play(show.audioFile);
+        this.musicOn = true;
+        cur.t0 = song.zero + show.latencyMs + this.speakers.delayMs;
+      } catch (e) {
+        const m = `Music for "${show.name}": ${(e as Error).message}. Playing the lights without it.`;
+        this.message = this.message ? `${this.message} ${m}` : m;
+        console.error('scheduler:', m);
+      }
+    } else this.stopMusic();
     cur.endsAt = cur.t0 + show.duration * 1000;
     this.current = cur;
     // Its online clips: video for everyone, text only for controllers that don't draw it themselves.
     this.streamer?.playShow(show, cur.t0, text ? new Set(ready.filter(c => this.controllers.drawsText(c.id)).map(c => c.id)) : undefined);
     await Promise.allSettled(ready.map(c => this.play(c.host, this.uploadFor(c.id, cur).id, cur.t0)));
-    console.log(`scheduler: playing "${show.name}" (${Math.round(show.duration)} s) on ${ready.length} controller(s)`);
+    console.log(`scheduler: playing "${show.name}" (${Math.round(show.duration)} s) on ${ready.length} controller(s)${song ? ' with music' : ''}`);
+    if (song) for (const at of REALIGN_MS) this.realignTimers.push(setTimeout(() => { void this.realign(cur, song!, ready.map(c => c.id)); }, at));
     return cur;
+  }
+
+  /**
+   * A few seconds into the song, asks the speaker where it is again (it may have buffered, or reported
+   * its start late) and moves the lights to match if they're out by more than REALIGN_MIN.
+   */
+  private async realign(cur: NonNullable<Scheduler['current']>, song: { zero: number; url: string; asked: number }, ids: string[]) {
+    if (this.current !== cur || !this.speakers) return;
+    const zero = await this.speakers.zero(song.url, song.asked).catch(() => null);
+    if (zero == null || this.current !== cur) return;
+    const t0 = zero + cur.show.latencyMs + this.speakers.delayMs;
+    if (Math.abs(t0 - cur.t0) < REALIGN_MIN || cur.endsAt - Date.now() < 2000) return;
+    console.log(`scheduler: lights moved ${Math.round(t0 - cur.t0)} ms to follow the speaker`);
+    cur.t0 = t0;
+    cur.endsAt = t0 + cur.show.duration * 1000;
+    const data = this.project();
+    await Promise.allSettled(data.controllers.filter(c => ids.includes(c.id))
+      .map(c => this.play(c.host, this.uploadFor(c.id, cur).id, t0)));
+    this.streamer?.retime(t0);
   }
 
   private async advance(scheduleId: string) {

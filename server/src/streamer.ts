@@ -106,6 +106,8 @@ export class Streamer {
   }
 
   stopShow() { this.show = null; }
+  /** The show's start moved (lined up again with the music). */
+  retime(t0: number) { if (this.show) this.show.t0 = t0; }
 
   private projected = 0;
   /**
