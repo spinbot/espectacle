@@ -34,6 +34,12 @@ internal val scanStates = mapOf(
     "error" to EngineState(passCount = 1, trackingOK = true, trackingMessage = "", resultsReady = true,
         errorMessage = "Couldn't save: the server didn't answer",
         summary = ScanSummary(total = 360, triangulated = 0, depth = 330, interpolated = 30, missing = 0)),
+    "step" to EngineState(passCount = 2, trackingOK = true, trackingMessage = "", resultsReady = true,
+        stepLED = 16, stepQuality = Quality.INTERPOLATED, lineFrom = 12, lineTo = 21,
+        summary = ScanSummary(total = 360, triangulated = 301, depth = 22, interpolated = 37, missing = 0)),
+    "step-lined-up" to EngineState(passCount = 2, trackingOK = true, trackingMessage = "", resultsReady = true,
+        stepLED = 16, stepQuality = Quality.INTERPOLATED, stepPlaced = true, lineFrom = 12, lineTo = 21, canUndoLine = true,
+        summary = ScanSummary(total = 360, triangulated = 301, depth = 22, interpolated = 37, missing = 0)),
 )
 
 @Composable
@@ -88,3 +94,9 @@ internal fun ScanSample(which: String) = EspectacleTheme {
 
 @Preview(name = "Scan – error", device = DEVICE)
 @Composable private fun PScanError() = ScanSample("error")
+
+@Preview(name = "Scan – stepping", device = DEVICE)
+@Composable private fun PScanStep() = ScanSample("step")
+
+@Preview(name = "Scan – after lining up", device = DEVICE)
+@Composable private fun PScanStepLined() = ScanSample("step-lined-up")

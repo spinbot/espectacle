@@ -176,6 +176,7 @@ struct ScanView: View {
     private func manualPanel(_ i: Int) -> some View {
         let status: String
         switch engine.manualQuality {
+        case _ where engine.manualPlaced: status = "on a line"
         case .triangulated: status = "good"
         case .lidar: status = "LiDAR only"
         case .interpolated: status = "estimated"
@@ -218,6 +219,28 @@ struct ScanView: View {
             }
             .buttonStyle(.bordered)
             .controlSize(.large)
+            if let span = engine.lineSpan {
+                Button {
+                    engine.lineUp()
+                } label: {
+                    Label(span.to - span.from == 2 ? "Put it between green LEDs \(span.from + 1) and \(span.to + 1)"
+                          : "Line up LEDs \(span.from + 2)–\(span.to) between green \(span.from + 1) and \(span.to + 1)",
+                          systemImage: "line.diagonal")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                Text("Spaces them evenly on the straight line between the two green LEDs; their markers turn blue. They still count as estimated, so a later scan tries to locate them properly.")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            } else if engine.manualQuality != .triangulated || engine.manualPlaced {
+                Text("Lining up needs a green LED on each side of this one, on the same wire.")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+            if engine.canUndoLine {
+                Button("Undo the last line-up") { engine.undoLine() }
+                    .font(.footnote)
+            }
         }
     }
 

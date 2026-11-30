@@ -36,6 +36,7 @@ object Palette {
     val good = Color(0xFF33D959)
     val depth = Color(0xFFFFCC1A)
     val estimated = Color(0xFF999999)
+    val placed = Color(0xFF59BFFF)        // put on a line by hand (MARKER_PLACED)
 }
 
 private val colors = darkColorScheme(

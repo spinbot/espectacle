@@ -134,6 +134,8 @@ class MarkerRenderer {
                 val c = when (m.quality) {
                     Quality.TRIANGULATED -> floatArrayOf(0.2f, 0.85f, 0.35f)
                     Quality.DEPTH -> floatArrayOf(1f, 0.8f, 0.1f)
+                    MARKER_PLACED -> floatArrayOf(0.35f, 0.75f, 1f)       // put on a line by hand
+                    MARKER_SELECTED -> floatArrayOf(1f, 1f, 1f)           // the LED being stepped to
                     else -> floatArrayOf(0.6f, 0.6f, 0.6f)
                 }
                 buf.put(m.p.x); buf.put(m.p.y); buf.put(m.p.z); buf.put(c)

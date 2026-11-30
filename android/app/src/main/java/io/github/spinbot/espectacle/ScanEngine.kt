@@ -39,10 +39,22 @@ data class EngineState(
     val trackingMessage: String = "Starting camera…",
     val errorMessage: String? = null,
     val resultsReady: Boolean = false,
+    // Stepping through the LEDs one at a time (the chosen one is lit on the prop); -1: not stepping.
+    val stepLED: Int = -1,
+    val stepQuality: Int = Quality.UNKNOWN,
+    val stepPlaced: Boolean = false,      // put on a line by hand (lineUp)
+    // The green LEDs either side of it (-1: none), for "line up between them"; and whether that can be undone.
+    val lineFrom: Int = -1,
+    val lineTo: Int = -1,
+    val canUndoLine: Boolean = false,
 )
 
 /** A marker drawn over the camera view where an LED was located (world space). */
 class Marker(val p: Vec3, val quality: Int, val led: Int)
+
+/** Marker colours beyond the qualities: put on a line by hand, and the LED being stepped to. */
+const val MARKER_PLACED = 10
+const val MARKER_SELECTED = 11
 
 /**
  * Locates LEDs in 3D, as ScanEngine.swift does on iPhone.
@@ -98,6 +110,16 @@ class ScanEngine(
     private val pending = mutableListOf<Observation>()
     private var lastTs = 0L
     private var lastTracking = ""
+    private var placed = HashMap<Int, Vec3>()          // LEDs put on the line between green neighbours (world space)
+    private val manual = HashMap<Int, Vec3>()           // positions set by dragging the marker (world space): good
+    /** Where the white marker is while stepping (world space; dragged with [dragTo]). GL thread. */
+    var cursor: Vec3? = null; private set
+    private var baseMarks: List<Marker> = emptyList()   // every marker except the white one
+    private var camPos: Vec3? = null                    // the camera, from the latest frame
+    private var camFwd: Vec3? = null
+    private val placedUndo = ArrayList<HashMap<Int, Vec3>>()
+    private var stepLED = -1                            // the LED being stepped to (lit on the prop); -1: none
+    private var stepHost: String? = null
 
     /** Runs `block` on the GL thread at the start of the next frame. */
     fun post(block: () -> Unit) { queue.add(block) }
@@ -133,8 +155,9 @@ class ScanEngine(
         alignment = null
         observations = MutableList(targets.size) { mutableListOf() }
         solved = emptyList()
+        placed = HashMap(); placedUndo.clear(); manual.clear(); stepLED = -1; cursor = null
         pass = 0; viewer = null; step = Step.Idle; cancelled = false
-        markers = emptyList(); markersVersion++
+        markers = emptyList(); baseMarks = emptyList(); markersVersion++
         publish { copy(passRunning = false, passCount = 0, resultsReady = false, errorMessage = null,
             summary = ScanSummary(total = targets.size, triangulated = keep.size, missing = targets.size - keep.size)) }
         val every = hosts + otherHosts
@@ -155,6 +178,7 @@ class ScanEngine(
 
     /** Lights every LED once and records where the camera sees it from the current viewpoint. */
     fun startPass() = post {
+        if (stepLED >= 0) endStepNow()
         if (state.passRunning || step != Step.Idle) return@post
         cancelled = false
         seen = 0
@@ -268,8 +292,12 @@ class ScanEngine(
     /** Re-solves everything seen so far and updates the summary and the markers. */
     private fun publishResults(err: String?) {
         var error = err
-        val result = Solver.solveAll(observations, strings, settings.maxStepCm / 100f)
-        solved = result.leds
+        val result = Solver.solveAll(observations, strings, settings.maxStepCm / 100f, manual)
+        // LEDs put on a line by hand keep that place, unless they've since been seen from two sides.
+        solved = result.leds.mapIndexed { i, s ->
+            val p = placed[i]
+            if (p != null && s?.quality != Quality.TRIANGULATED) SolvedLED(p, Quality.INTERPOLATED) else s
+        }
         if (result.limitIgnored && error == null) {
             error = "Most LEDs measured further apart than the ${settings.maxStepCm} cm neighbour limit, so it was ignored. Raise the limit in the scan settings if your LEDs are spaced wider."
         }
@@ -296,18 +324,152 @@ class ScanEngine(
                 Quality.INTERPOLATED -> interp++
                 else -> missing++
             }
-            if (s != null) marks.add(Marker(s.p, s.quality, i))
+            if (s != null) marks.add(Marker(s.p, if (i in placed && s.quality == Quality.INTERPOLATED) MARKER_PLACED else s.quality, i))
         }
-        markers = marks; markersVersion++
+        if (stepLED >= 0) marks.removeAll { it.led == stepLED }      // drawn white at the cursor instead
+        baseMarks = marks
+        showCursor()
         val passes = pass; val s = seen
         publish { copy(passRunning = false, passCount = passes, seenThisPass = s, progress = 0f, errorMessage = error,
             resultsReady = true, summary = ScanSummary(targets.size, tri, dep, interp, missing)) }
+        publishStep()
+    }
+
+    // ---- stepping through the LEDs, and lining them up ----
+
+    private fun isGood(i: Int) = i in keep || solved.getOrNull(i)?.quality == Quality.TRIANGULATED
+
+    /** Where an LED is in this session's world space (kept LEDs: their saved place), or null. */
+    private fun worldOf(i: Int): Vec3? =
+        if (i in keep) alignment?.toWorld(previous[i].p) else solved.getOrNull(i)?.p
+
+    /** The nearest green LEDs before and after `i` on its wire (both, or null). */
+    private fun greenSpan(i: Int): Pair<Int, Int>? {
+        val range = strings.firstOrNull { i in it } ?: return null
+        if (isGood(i)) return null
+        var a = i - 1
+        while (a in range && !isGood(a)) a--
+        var b = i + 1
+        while (b in range && !isGood(b)) b++
+        if (a !in range || b !in range || worldOf(a) == null || worldOf(b) == null) return null
+        return a to b
+    }
+
+    /** The markers, with the white one at the cursor while stepping. */
+    private fun showCursor() {
+        val c = cursor
+        markers = if (stepLED >= 0 && c != null) baseMarks + Marker(c, MARKER_SELECTED, stepLED) else baseMarks
+        markersVersion++
+    }
+
+    /** Moves the white marker (GL thread: called from the view's touch handling via queueEvent). */
+    fun dragTo(p: Vec3) {
+        if (stepLED < 0 || step != Step.Idle) return
+        cursor = p
+        showCursor()
+    }
+
+    /**
+     * Takes the white marker's place as this LED's position and counts it as good (green), as on iPhone.
+     * Dragging it from two sides sets the depth too.
+     */
+    fun commitCursor() = post {
+        val i = stepLED
+        val c = cursor
+        if (i < 0 || c == null || step != Step.Idle) return@post
+        manual[i] = c
+        placed.remove(i)
+        keep.remove(i)
+        skip.remove(i)
+        publishResults(null)
+    }
+
+    private fun publishStep() {
+        val i = stepLED
+        val span = if (i >= 0) greenSpan(i) else null
+        val q = if (i in keep) Quality.TRIANGULATED else solved.getOrNull(i)?.quality ?: Quality.UNKNOWN
+        val isPlaced = i in placed && q == Quality.INTERPOLATED
+        val undo = placedUndo.isNotEmpty()
+        publish { copy(stepLED = i, stepQuality = q, stepPlaced = isPlaced, lineFrom = span?.first ?: -1, lineTo = span?.second ?: -1, canUndoLine = undo) }
+    }
+
+    /** Steps to one LED: it lights up on the prop (the rest of its controller dark) and its marker turns white. */
+    fun stepTo(led: Int) = post {
+        if (step != Step.Idle || targets.isEmpty()) return@post
+        stepLED = led.coerceIn(0, targets.size - 1)
+        // The white marker starts where the LED is thought to be, else 1.5 m in front of the camera.
+        val cp = camPos; val cf = camFwd
+        cursor = worldOf(stepLED) ?: if (cp != null && cf != null) cp + cf * 1.5f else null
+        val t = targets[stepLED]
+        val before = stepHost
+        stepHost = t.host
+        val value = settings.ledValue
+        net.execute {
+            try {
+                if (before != null && before != t.host) Controller(before).solo(0, -1, 1)
+                Controller(t.host).solo(t.string, t.index, value)
+            } catch (e: Exception) { }
+        }
+        publishResults(null)
+    }
+
+    /** Starts stepping, at the first LED that isn't green. */
+    fun startStep() = post {
+        if (targets.isEmpty()) return@post
+        val first = targets.indices.firstOrNull { !isGood(it) } ?: 0
+        stepTo(first)
+    }
+
+    fun stepBy(delta: Int) = post { if (stepLED >= 0) stepTo(stepLED + delta) }
+
+    /** The next LED after the current one that isn't green. */
+    fun nextProblem() = post {
+        if (stepLED < 0) return@post
+        val n = targets.size
+        val next = (1..n).map { (stepLED + it) % n }.firstOrNull { !isGood(it) }
+        if (next != null) stepTo(next)
+    }
+
+    fun endStep() = post { endStepNow() }
+
+    private fun endStepNow() {
+        if (stepLED < 0) return
+        stepLED = -1
+        val h = stepHost; stepHost = null
+        if (h != null) net.execute { try { Controller(h).solo(0, -1, 1) } catch (e: Exception) { } }
+        if (step == Step.Idle) publishResults(null)             // the marker back to its own colour
+        else { showCursor(); publish { copy(stepLED = -1, lineFrom = -1, lineTo = -1) } }
+    }
+
+    /**
+     * Puts every LED between the green ones either side of the current LED on the straight line joining
+     * those two, evenly spaced. They count as estimated (grey), not seen, so a later scan still tries to
+     * locate them; being seen from two sides replaces the estimate.
+     */
+    fun lineUp() = post {
+        val span = if (stepLED >= 0) greenSpan(stepLED) else null
+        if (span == null || step != Step.Idle) return@post
+        val (a, b) = span
+        val pa = worldOf(a) ?: return@post
+        val pb = worldOf(b) ?: return@post
+        placedUndo.add(HashMap(placed))
+        if (placedUndo.size > 30) placedUndo.removeAt(0)
+        for (j in a + 1 until b) placed[j] = pa + (pb - pa) * ((j - a).toFloat() / (b - a))
+        publishResults(null)
+    }
+
+    fun undoLine() = post {
+        if (placedUndo.isEmpty() || step != Step.Idle) return@post
+        placed = placedUndo.removeAt(placedUndo.size - 1)
+        publishResults(null)
     }
 
     /** Tapping a green or yellow marker forgets that LED's position, so it is located again. */
     fun discard(led: Int) = post {
         if (step != Step.Idle || led !in observations.indices) return@post
         observations[led].clear()
+        placed.remove(led)
+        manual.remove(led)
         keep.remove(led)
         skip.remove(led)
         publishResults(null)
@@ -336,6 +498,7 @@ class ScanEngine(
             when {
                 i in keep -> SolvedLED(old.p, Quality.TRIANGULATED)
                 s != null && s.quality != Quality.INTERPOLATED -> SolvedLED(al.toLocal(s.p), s.quality)
+                i in placed -> SolvedLED(al.toLocal(placed[i]!!), Quality.INTERPOLATED)   // put on a line by hand
                 old.quality == Quality.DEPTH -> SolvedLED(old.p, Quality.DEPTH)   // not found again: the old depth fix beats a guess
                 else -> null
             }
@@ -344,7 +507,7 @@ class ScanEngine(
         val maxStep = settings.maxStepCm / 100f
         for (range in strings) {
             for (i in range) {
-                if (i in keep) continue
+                if (i in keep || i in placed || i in manual) continue
                 val s = merged[i] ?: continue
                 for (dir in intArrayOf(-1, 1)) {
                     var k = i + dir
@@ -371,6 +534,12 @@ class ScanEngine(
 
         val camera = frame.camera
         val tracking = camera.trackingState == TrackingState.TRACKING
+        if (tracking) {
+            val pose = camera.pose
+            val z = pose.zAxis                                   // the camera looks along -Z
+            camPos = Vec3(pose.tx(), pose.ty(), pose.tz())
+            camFwd = Vec3(-z[0], -z[1], -z[2])
+        }
         val text = if (tracking) "" else when (camera.trackingFailureReason) {
             TrackingFailureReason.EXCESSIVE_MOTION -> "Hold the phone steadier"
             TrackingFailureReason.INSUFFICIENT_LIGHT -> "Too dark – turn on a light"

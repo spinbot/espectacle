@@ -34,6 +34,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -81,6 +82,7 @@ fun ScanOverlay(
     onScan: () -> Unit,
     onStop: () -> Unit,
     onSave: () -> Unit,
+    step: StepActions = StepActions(),
 ) {
     Column(Modifier.fillMaxSize().safeDrawingPadding().padding(12.dp)) {
         // top: close, tracking, settings
@@ -103,8 +105,9 @@ fun ScanOverlay(
         Spacer(Modifier.weight(1f))
 
         Column(Modifier.align(Alignment.CenterHorizontally).widthIn(max = 560.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            AnimatedVisibility(settingsOpen && !state.passRunning) { SettingsPanel(settings, onSettings) }
-            MainPanel(state, name, leds, keepGood, hasDepth, saving, settings, onSettings, onScan, onStop, onSave)
+            AnimatedVisibility(settingsOpen && !state.passRunning && state.stepLED < 0) { SettingsPanel(settings, onSettings) }
+            if (state.stepLED >= 0 && !state.passRunning) StepPanel(state, step)
+            else MainPanel(state, name, leds, keepGood, hasDepth, saving, settings, onSettings, onScan, onStop, onSave, step)
         }
     }
 }
@@ -128,6 +131,7 @@ private fun Panel(content: @Composable () -> Unit) = Surface(
 private fun MainPanel(
     s: EngineState, name: String?, leds: Int, keepGood: Boolean, hasDepth: Boolean, saving: Boolean,
     settings: ScanSettings, onSettings: (ScanSettings) -> Unit, onScan: () -> Unit, onStop: () -> Unit, onSave: () -> Unit,
+    step: StepActions,
 ) = Panel {
     val sum = s.summary
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -166,6 +170,12 @@ private fun MainPanel(
             }
             if (canSave) FilledTonalButton(onClick = onSave, enabled = !saving, modifier = Modifier.weight(1f).height(48.dp)) {
                 Text(if (saving) "Saving…" else "Save map")
+            }
+        }
+        if (s.resultsReady && s.passCount > 0) {
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(onClick = step.start, enabled = !saving, modifier = Modifier.fillMaxWidth().height(44.dp)) {
+                Text("Step through the LEDs")
             }
         }
         Spacer(Modifier.height(6.dp))
@@ -234,4 +244,66 @@ private fun Setting(label: String, value: String, hint: String, v: Int, min: Int
     Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     Slider(value = v.toFloat(), onValueChange = { set(it.roundToInt()) }, valueRange = min.toFloat()..max.toFloat(),
         modifier = Modifier.height(32.dp))
+}
+
+/** What the step panel's buttons do (ScanEngine.stepTo and friends). */
+class StepActions(
+    val start: () -> Unit = {},
+    val by: (Int) -> Unit = {},
+    val nextProblem: () -> Unit = {},
+    val looksRight: () -> Unit = {},
+    val done: () -> Unit = {},
+    val lineUp: () -> Unit = {},
+    val undo: () -> Unit = {},
+)
+
+/** One LED at a time: it's lit on the prop and its marker is white. Lines up the grey ones between greens. */
+@Composable
+private fun StepPanel(s: EngineState, a: StepActions) = Panel {
+    val i = s.stepLED
+    val (label, color) = when {
+        s.stepPlaced -> "on a line" to Palette.placed
+        s.stepQuality == Quality.TRIANGULATED -> "good" to Palette.good
+        s.stepQuality == Quality.DEPTH -> "depth only" to Palette.depth
+        s.stepQuality == Quality.INTERPOLATED -> "estimated" to Palette.estimated
+        else -> "not located" to Palette.err
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("LED ${i + 1} of ${s.summary.total}", style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.width(10.dp))
+        StatusPill(label, color)
+        Spacer(Modifier.weight(1f))
+        TextButton(onClick = a.done) { Text("Done") }
+    }
+    Spacer(Modifier.height(4.dp))
+    Text("This LED is lit on the prop. Drag the white marker onto it (or tap where it is), then look from another " +
+        "side and drag again to set how far away it is. Tap another marker to jump to that LED.",
+        style = MaterialTheme.typography.bodyMedium, color = Palette.text)
+    Spacer(Modifier.height(12.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(onClick = { a.by(-1) }, modifier = Modifier.height(44.dp)) { Text("‹") }
+        OutlinedButton(onClick = a.looksRight, modifier = Modifier.weight(1f).height(44.dp)) { Text("Looks right") }
+        OutlinedButton(onClick = a.nextProblem, modifier = Modifier.weight(1f).height(44.dp)) { Text("Next problem") }
+        OutlinedButton(onClick = { a.by(1) }, modifier = Modifier.height(44.dp)) { Text("›") }
+    }
+    Text("Placed by hand (dragged, tapped or Looks right) counts as good.", style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+    Spacer(Modifier.height(10.dp))
+    if (s.lineFrom >= 0) {
+        val first = s.lineFrom + 2
+        val last = s.lineTo
+        Button(onClick = a.lineUp, modifier = Modifier.fillMaxWidth().height(48.dp)) {
+            Text(if (first == last) "Put it between green LEDs ${s.lineFrom + 1} and ${s.lineTo + 1}"
+                 else "Line up LEDs $first–$last between green ${s.lineFrom + 1} and ${s.lineTo + 1}")
+        }
+        Spacer(Modifier.height(4.dp))
+        Text("Spaces them evenly on the straight line between the two green LEDs; their markers turn blue. They still count as " +
+            "estimated, so a later scan tries to locate them properly.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    } else {
+        Text(if (s.stepQuality == Quality.TRIANGULATED && !s.stepPlaced) "This LED is green: located from two sides."
+             else "Lining up needs a green LED on each side of this one, on the same wire.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    if (s.canUndoLine) TextButton(onClick = a.undo) { Text("Undo the last line-up") }
 }

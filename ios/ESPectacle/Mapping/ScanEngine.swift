@@ -18,6 +18,12 @@ struct ScanSettings: Equatable {
     var flash = false                    // blink each LED three times and only accept sightings that repeat
 }
 
+/// The green LEDs either side of the one being placed by hand, for "line up between them".
+struct LineSpan: Equatable {
+    var from: Int
+    var to: Int
+}
+
 struct ScanSummary: Equatable {
     var total = 0
     var triangulated = 0
@@ -48,6 +54,9 @@ final class ScanEngine: NSObject, ObservableObject, ARSessionDelegate {
     @Published var resultsReady = false         // something has been located or placed this session
     @Published var manualIndex: Int?            // LED being placed by hand (nil: not in manual mode)
     @Published var manualQuality: MapQuality = .unknown
+    @Published var manualPlaced = false         // the LED being placed was put on a line (lineUp)
+    @Published var lineSpan: LineSpan?          // green LEDs either side of it, when it can be lined up
+    @Published var canUndoLine = false
 
     let hasLiDAR = ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth)
     let sceneView: ARSCNView
@@ -57,6 +66,8 @@ final class ScanEngine: NSObject, ObservableObject, ARSessionDelegate {
     private let cursorNode = SCNNode()              // the marker being dragged in manual mode
     private var manualHost: String?                 // controller whose LED is lit in manual mode
     private var mainTargets: [ScanTarget] = []      // main-thread copy of the targets
+    private var mainRanges: [Range<Int>] = []       // ... and of the strings
+    private var moveCursorOnUpdate = false          // after lining up: the white marker follows the new estimate
     private var sessionHosts: [String] = []
 
     // MARK: Scan state (confined to `queue`)
@@ -92,6 +103,8 @@ final class ScanEngine: NSObject, ObservableObject, ARSessionDelegate {
     private var frameCount = 0
     private var lastTrackingText = ""
     private var manual: [Int: SIMD3<Float>] = [:]   // positions set by hand (world space)
+    private var placed: [Int: SIMD3<Float>] = [:]   // put on the line between green neighbours (world space)
+    private var placedUndo: [[Int: SIMD3<Float>]] = []
     private var pendingLED = -1                     // flash mode: sightings of one LED awaiting agreement
     private var pending: [Observation] = []
 
@@ -125,6 +138,7 @@ final class ScanEngine: NSObject, ObservableObject, ARSessionDelegate {
         let skipSet = keepSet.subtracting(anchors)
 
         mainTargets = targets
+        mainRanges = strings
         let hostList = Array(Set(targets.map { $0.host }))
         let others = Array(Set(allHosts).subtracting(hostList))
         sessionHosts = hostList + others
@@ -138,6 +152,8 @@ final class ScanEngine: NSObject, ObservableObject, ARSessionDelegate {
             self.skip = skipSet
             self.alignment = nil
             self.manual = [:]
+            self.placed = [:]
+            self.placedUndo = []
             self.pending = []
             self.pendingLED = -1
             self.observations = Array(repeating: [], count: targets.count)
@@ -364,7 +380,12 @@ final class ScanEngine: NSObject, ObservableObject, ARSessionDelegate {
         var error = error
         let result = Solver.solveAll(observations, strings: stringRanges,
                                      maxStep: Float(qSettings.maxStepCm / 100), fixed: manual)
-        solved = result.leds
+        var leds = result.leds
+        // LEDs put on a line by hand keep that place, unless they've since been seen from two sides.
+        for (i, p) in placed where leds.indices.contains(i) && leds[i]?.quality != .triangulated {
+            leds[i] = SolvedLED(p: p, quality: .interpolated)
+        }
+        solved = leds
         if result.limitIgnored && error == nil {
             error = "Most LEDs measured further apart than the \(Int(qSettings.maxStepCm)) cm neighbour limit, so it was ignored. Raise the limit in the scan settings if your LEDs are spaced wider."
         }
@@ -398,6 +419,7 @@ final class ScanEngine: NSObject, ObservableObject, ARSessionDelegate {
             }
         }
         let overlayPoints = points, total = sum, passes = pass, s = seen, message = error
+        let placedSet = Set(placed.keys), undo = !placedUndo.isEmpty
         Task { @MainActor in
             self.passRunning = false
             self.passCount = passes
@@ -407,10 +429,15 @@ final class ScanEngine: NSObject, ObservableObject, ARSessionDelegate {
             self.errorMessage = message
             self.resultsReady = true
             self.lastPoints = overlayPoints
-            self.updateOverlay(overlayPoints)
+            self.updateOverlay(overlayPoints, placed: placedSet)
+            self.canUndoLine = undo
             if let i = self.manualIndex, overlayPoints.indices.contains(i) {
                 self.manualQuality = overlayPoints[i]?.quality ?? .unknown
+                self.manualPlaced = placedSet.contains(i) && self.manualQuality == .interpolated
+                if self.moveCursorOnUpdate, let p = overlayPoints[i]?.p { self.cursorNode.simdWorldPosition = p }
             }
+            self.moveCursorOnUpdate = false
+            self.refreshLineSpan()
         }
     }
 
@@ -453,6 +480,9 @@ final class ScanEngine: NSObject, ObservableObject, ARSessionDelegate {
                 if i < solved.count, let s = solved[i], s.quality != .interpolated {
                     return SolvedLED(p: al.toLocal(s.p), quality: s.quality)
                 }
+                if let p = placed[i] {          // put on a line by hand
+                    return SolvedLED(p: al.toLocal(p), quality: .interpolated)
+                }
                 if old.quality == .lidar {      // not found this time: the old LiDAR fix beats a guess
                     return SolvedLED(p: SIMD3<Float>(old.x, old.y, old.z), quality: .lidar)
                 }
@@ -461,7 +491,7 @@ final class ScanEngine: NSObject, ObservableObject, ARSessionDelegate {
             // A newly located LED must be within reach of the kept LEDs either side of it on the wire.
             let maxStep = Float(qSettings.maxStepCm / 100)
             for range in stringRanges {
-                for i in range where !keep.contains(i) && manual[i] == nil {
+                for i in range where !keep.contains(i) && manual[i] == nil && placed[i] == nil {
                     guard let s = merged[i] else { continue }
                     for step in [-1, 1] {
                         var k = i + step
@@ -491,7 +521,7 @@ final class ScanEngine: NSObject, ObservableObject, ARSessionDelegate {
 
     /// Small markers drawn over the camera view where each LED was located.
     @MainActor
-    private func updateOverlay(_ points: [SolvedLED?]) {
+    private func updateOverlay(_ points: [SolvedLED?], placed: Set<Int> = []) {
         overlay.childNodes.forEach { $0.removeFromParentNode() }
         markerLEDs = []
         func marker(_ color: UIColor) -> SCNGeometry {
@@ -504,12 +534,14 @@ final class ScanEngine: NSObject, ObservableObject, ARSessionDelegate {
             return g
         }
         let green = marker(.systemGreen), yellow = marker(.systemYellow), gray = marker(.systemGray)
+        let blue = marker(.systemCyan)      // put on a line by hand
         for (i, led) in points.enumerated() {
             guard let led else { continue }
             let geo: SCNGeometry
             switch led.quality {
             case .triangulated: geo = green
             case .lidar: geo = yellow
+            case .interpolated where placed.contains(i): geo = blue
             default: geo = gray
             }
             let node = SCNNode(geometry: geo)
@@ -561,6 +593,7 @@ final class ScanEngine: NSObject, ObservableObject, ARSessionDelegate {
     @MainActor
     func exitManual() {
         manualIndex = nil
+        lineSpan = nil
         cursorNode.isHidden = true
         if let h = manualHost {
             Task { try? await DeviceClient(host: h).solo(string: 0, index: -1, value: 1) }
@@ -604,6 +637,7 @@ final class ScanEngine: NSObject, ObservableObject, ARSessionDelegate {
             cursorNode.simdWorldPosition = origin + forward * 1.5
         }
         cursorNode.isHidden = false
+        refreshLineSpan()
 
         // Light this LED on the plant so it can be seen through the camera.
         let t = mainTargets[i]
@@ -629,6 +663,51 @@ final class ScanEngine: NSObject, ObservableObject, ARSessionDelegate {
         if gesture.state == .ended { commitManual() }
     }
 
+    /// The nearest green LEDs before and after the one being placed, on its wire (nil when it's green
+    /// itself, or one side has none).
+    @MainActor
+    private func refreshLineSpan() {
+        guard let i = manualIndex, let range = mainRanges.first(where: { $0.contains(i) }) else { lineSpan = nil; return }
+        func good(_ k: Int) -> Bool { k < lastPoints.count && lastPoints[k]?.quality == .triangulated }
+        if good(i) { lineSpan = nil; return }
+        var a = i - 1
+        while range.contains(a), !good(a) { a -= 1 }
+        var b = i + 1
+        while range.contains(b), !good(b) { b += 1 }
+        lineSpan = range.contains(a) && range.contains(b) ? LineSpan(from: a, to: b) : nil
+    }
+
+    /// Puts every LED between the green ones either side of the current LED on the straight line
+    /// joining those two, evenly spaced. They count as estimated (grey), not seen, so a later scan
+    /// still tries to locate them; being seen from two sides replaces the estimate.
+    @MainActor
+    func lineUp() {
+        guard let span = lineSpan, !passRunning,
+              span.from < lastPoints.count, span.to < lastPoints.count,
+              let pa = lastPoints[span.from]?.p, let pb = lastPoints[span.to]?.p else { return }
+        moveCursorOnUpdate = true
+        queue.async {
+            guard self.isIdle else { return }
+            self.placedUndo.append(self.placed)
+            if self.placedUndo.count > 30 { self.placedUndo.removeFirst() }
+            for j in (span.from + 1)..<span.to {
+                let t = Float(j - span.from) / Float(span.to - span.from)
+                self.placed[j] = simd_mix(pa, pb, SIMD3(repeating: t))
+            }
+            self.publishResults(error: nil)
+        }
+    }
+
+    @MainActor
+    func undoLine() {
+        moveCursorOnUpdate = true
+        queue.async {
+            guard self.isIdle, let last = self.placedUndo.popLast() else { return }
+            self.placed = last
+            self.publishResults(error: nil)
+        }
+    }
+
     /// Saves the marker's position as this LED's position and marks it good.
     @MainActor
     func commitManual() {
@@ -638,6 +717,7 @@ final class ScanEngine: NSObject, ObservableObject, ARSessionDelegate {
         queue.async {
             guard self.observations.indices.contains(i) else { return }
             self.manual[i] = p
+            self.placed[i] = nil
             self.keep.remove(i)
             self.skip.remove(i)
             if self.isIdle { self.publishResults(error: nil) }
@@ -650,6 +730,7 @@ final class ScanEngine: NSObject, ObservableObject, ARSessionDelegate {
             guard self.isIdle, self.observations.indices.contains(led) else { return }
             self.observations[led] = []
             self.manual[led] = nil
+            self.placed[led] = nil
             self.keep.remove(led)
             self.skip.remove(led)
             self.publishResults(error: nil)

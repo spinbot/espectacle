@@ -25,6 +25,13 @@ You need:
 4. Walk to another side, keeping the camera on the prop, and **Scan another side**. Green markers are
    located from two sides, yellow from one side plus depth, grey are estimated. Tap a marker that's in the
    wrong place to discard it.
+   **Step through the LEDs** shows one LED at a time, lit on the prop with a white marker (‹ ›, *Next
+   problem*, or tap another marker to jump to it). Drag the white marker onto the lit LED (or tap where it
+   is), then look from another side and drag again to set how far away it is; *Looks right* takes it where
+   it is. LEDs placed by hand count as good. When it has green LEDs before and after it on the wire,
+   **Line up LEDs … between green …** spaces every LED between them evenly on the straight line joining the
+   two (blue markers; *Undo the last line-up* takes it back). They count as estimated, so a later scan
+   still tries to locate them.
 5. **Save map**. The server stores it and sends the positions to the controllers.
 
 Phones with ARCore depth can place LEDs (yellow) from a single pass; on the others every LED needs two sides.

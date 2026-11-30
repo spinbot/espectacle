@@ -136,7 +136,13 @@ the yard itself (that uses LiDAR): on Android, type each prop's position on the 
    every LED three times against a dark frame and only accepts it if it is seen in the same place
    at least twice (slower, far fewer false readings). **Place LEDs by hand** steps along the wire
    one LED at a time: the LED is lit on the prop and you drag a white marker onto it, then look
-   from another side and drag again to set its depth. Hand-placed LEDs count as good.
+   from another side and drag again to set its depth. Hand-placed LEDs count as good. When the LED
+   isn't green but has green LEDs before and after it on the wire, **Line up LEDs … between green …**
+   spaces every LED between those two greens evenly on the straight line joining them (their markers
+   turn blue; *Undo the last line-up* takes it back). Lined-up LEDs count as estimated rather than
+   good, so a later scan still tries to locate them, and being seen from two sides replaces the line.
+   The Android app has the same stepping (**Step through the LEDs** after a pass; tap another marker
+   to jump to that LED), dragging and line-up.
 4. **Position in yard.** Enter where the prop's base is in metres from any fixed point: X = right,
    Y = up, Z = towards you when looking at the yard from the front. Rotation turns the prop about
    its vertical axis. The Props tab shows the whole yard in 3D.

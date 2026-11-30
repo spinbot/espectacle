@@ -83,7 +83,7 @@ class ScanActivity : ComponentActivity(), GLSurfaceView.Renderer {
             setEGLConfigChooser(8, 8, 8, 8, 16, 0)
             setRenderer(this@ScanActivity)
             renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
-            setOnTouchListener { _, e -> if (e.action == MotionEvent.ACTION_UP) tapped(e.x, e.y); true }
+            setOnTouchListener { _, e -> touch(e); true }
         }
         setContent {
             EspectacleTheme {
@@ -98,6 +98,15 @@ class ScanActivity : ComponentActivity(), GLSurfaceView.Renderer {
                         onScan = { settingsOpen = false; engine?.startPass() },
                         onStop = { engine?.cancelPass() },
                         onSave = ::save,
+                        step = StepActions(
+                            start = { settingsOpen = false; engine?.startStep() },
+                            by = { engine?.stepBy(it) },
+                            nextProblem = { engine?.nextProblem() },
+                            looksRight = { engine?.commitCursor() },
+                            done = { engine?.endStep() },
+                            lineUp = { engine?.lineUp() },
+                            undo = { engine?.undoLine() },
+                        ),
                     )
                 }
             }
@@ -146,16 +155,68 @@ class ScanActivity : ComponentActivity(), GLSurfaceView.Renderer {
         }
     }
 
+    // ---- touches on the camera view: tap a marker, or (stepping) drag the white one ----
+
+    private var downX = 0f
+    private var downY = 0f
+    private var lastX = 0f
+    private var lastY = 0f
+    private var dragging = false
+
+    private fun touch(e: MotionEvent) {
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> { downX = e.x; downY = e.y; lastX = e.x; lastY = e.y; dragging = false }
+            MotionEvent.ACTION_MOVE -> {
+                if (!dragging && state.stepLED >= 0 && !state.passRunning && hypot(e.x - downX, e.y - downY) > 8 * density) dragging = true
+                if (dragging) {
+                    val dx = e.x - lastX
+                    val dy = e.y - lastY
+                    glView.queueEvent { dragCursor(dx, dy) }
+                }
+                lastX = e.x; lastY = e.y
+            }
+            MotionEvent.ACTION_UP -> if (dragging) { dragging = false; engine?.commitCursor() } else tapped(e.x, e.y)
+            MotionEvent.ACTION_CANCEL -> if (dragging) { dragging = false; engine?.commitCursor() }
+        }
+    }
+
+    /**
+     * Moves the white marker by a drag on screen, keeping its distance from the camera (GL thread: the
+     * matrices live there). Dragging again from another side sets how far away it is.
+     */
+    private fun dragCursor(dx: Float, dy: Float) {
+        val e = engine ?: return
+        val c = e.cursor ?: return
+        val v = FloatArray(4)
+        Matrix.multiplyMV(v, 0, viewProj, 0, floatArrayOf(c.x, c.y, c.z, 1f), 0)
+        if (v[3] <= 0f) return
+        val sx = (v[0] / v[3] + 1f) / 2f * surfaceW + dx
+        val sy = (1f - v[1] / v[3]) / 2f * surfaceH + dy
+        unproject(sx, sy, v[2] / v[3])?.let { e.dragTo(it) }
+    }
+
+    /** The point at screen position (sx, sy) and depth ndcZ (-1 near .. 1 far), in world space. */
+    private fun unproject(sx: Float, sy: Float, ndcZ: Float): Vec3? {
+        val inv = FloatArray(16)
+        if (!Matrix.invertM(inv, 0, viewProj, 0)) return null
+        val r = FloatArray(4)
+        Matrix.multiplyMV(r, 0, inv, 0, floatArrayOf(sx / surfaceW * 2f - 1f, 1f - sy / surfaceH * 2f, ndcZ, 1f), 0)
+        if (r[3] == 0f) return null
+        return Vec3(r[0] / r[3], r[1] / r[3], r[2] / r[3])
+    }
+
     private fun tapped(x: Float, y: Float) {
         val e = engine ?: return
         if (state.passRunning) return
-        // Nearest measured marker on screen within 40 dp (GL thread: markers and matrices live there).
+        val stepping = state.stepLED >= 0
+        // Nearest marker on screen within 40 dp (GL thread: markers and matrices live there). Stepping: jump
+        // to that LED (any marker); otherwise discard it (measured markers only).
         glView.queueEvent {
             var best = -1
             var bestD = 40 * density
             val v = FloatArray(4)
             for (m in e.markers) {
-                if (m.quality == Quality.INTERPOLATED) continue
+                if (!stepping && (m.quality == Quality.INTERPOLATED || m.quality == MARKER_PLACED)) continue
                 Matrix.multiplyMV(v, 0, viewProj, 0, floatArrayOf(m.p.x, m.p.y, m.p.z, 1f), 0)
                 if (v[3] <= 0f) continue
                 val sx = (v[0] / v[3] + 1f) / 2f * surfaceW
@@ -163,7 +224,20 @@ class ScanActivity : ComponentActivity(), GLSurfaceView.Renderer {
                 val d = hypot(sx - x, sy - y)
                 if (d < bestD) { bestD = d; best = m.led }
             }
-            if (best >= 0) e.discard(best)
+            when {
+                best >= 0 && stepping && best != state.stepLED -> e.stepTo(best)
+                best >= 0 && stepping -> {}                            // the white marker itself: drag it instead
+                stepping -> {
+                    // Not near another marker: the white marker jumps there (same distance) and is taken.
+                    val c = e.cursor
+                    if (c != null) {
+                        val w = FloatArray(4)
+                        Matrix.multiplyMV(w, 0, viewProj, 0, floatArrayOf(c.x, c.y, c.z, 1f), 0)
+                        if (w[3] > 0f) unproject(x, y, w[2] / w[3])?.let { e.dragTo(it); e.commitCursor() }
+                    }
+                }
+                best >= 0 -> e.discard(best)
+            }
         }
     }
 
