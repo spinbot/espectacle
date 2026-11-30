@@ -3,8 +3,8 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-// Version from the release tag (v1.15.0 -> 1.15.1, version code 11500), else from the line below.
-val version = (System.getenv("GITHUB_REF_NAME")?.takeIf { it.matches(Regex("v\\d+\\.\\d+\\.\\d+")) }?.removePrefix("v")) ?: "1.15.1"
+// Version from the release tag (v1.15.0 -> 1.15.2, version code 11500), else from the line below.
+val version = (System.getenv("GITHUB_REF_NAME")?.takeIf { it.matches(Regex("v\\d+\\.\\d+\\.\\d+")) }?.removePrefix("v")) ?: "1.15.2"
 val code = version.split(".").map { it.toInt() }.let { (a, b, c) -> a * 10000 + b * 100 + c }
 
 android {
