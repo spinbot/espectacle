@@ -231,3 +231,6 @@ pre.code { background: var(--panel2); border: 1px solid var(--line); border-radi
 #move-hint .sub { color: var(--muted); font-size: 11px; }
 #move-hint .row { display: flex; gap: 8px; justify-content: flex-end; }
 #move-hint button { font-size: 12px; padding: 4px 12px; }
+
+.warn-note { border: 1px solid #5c4515; background: #2a1f0a; border-radius: 8px; padding: 8px 10px; color: #f3d9a4; }
+.warn-note button { margin-top: 6px; display: block; }

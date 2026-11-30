@@ -431,6 +431,28 @@ async function save() {
   }
 }
 
+// ---- props with their own look (Home Assistant's per-prop lights): noted on the Look tab ----
+async function pollPropLooks() {
+  const box = $('prop-looks');
+  if (!$('tab-look').offsetParent) return;                 // the Look tab isn't showing
+  try {
+    const r = await fetch('/api/ha/state', { credentials: 'same-origin' });
+    const st = r.ok ? await r.json() as { props?: { name: string; own: boolean; on: boolean; effect: string }[] } : {};
+    const own = (st.props ?? []).filter(p => p.own);
+    box.hidden = !own.length;
+    if (!own.length) return;
+    const names = own.map(p => `<b>${escapeHtml(p.name)}</b> (${p.on ? escapeHtml(p.effect) : 'off'})`);
+    box.innerHTML = `${names.join(', ')} ${own.length === 1 ? 'has its' : 'have their'} own look, set from Home Assistant: the 3D view
+      shows the look below on every prop, the real lights don't. Changing the look here (with <i>Also show on the real lights</i>)
+      puts every prop back on it. <button id="props-follow" class="secondary">Use this look on every prop now</button>`;
+    $<HTMLButtonElement>('props-follow').onclick = async () => {
+      await fetch('/api/ha/props/follow', { method: 'POST', credentials: 'same-origin' }).catch(() => {});
+      box.hidden = true;
+    };
+  } catch { /* later */ }
+}
+setInterval(() => { void pollPropLooks(); }, 8000);
+
 // ---- whether the controllers have the current LED positions (shown after "Saved") ----
 let geoHtml = '', geoTimer = 0, geoUntil = 0;
 async function pollGeometry() {
@@ -515,6 +537,7 @@ function selectTab(name: string) {
   document.title = `${TAB_TITLES[name]} · ESPectacle`;
   if (name === 'schedule') buildSchedule();
   if (name === 'settings') void renderSettings($('tab-settings'), () => data);
+  if (name === 'look') void pollPropLooks();
   if (name === 'devices') renderDevices($('tab-devices'));
   try { localStorage.setItem('tl-tab', name); } catch { /* private window */ }
 }

@@ -1,5 +1,6 @@
 #include "settings.h"
 #include "statejson.h"
+#include "effects.h"           // fxClamp, PAL_COUNT
 #include "build_config.h"
 #include <ArduinoJson.h>
 #include <LittleFS.h>
@@ -8,6 +9,8 @@
 
 Config cfg;
 State  st;
+ZoneLook zoneLooks[ZONE_LOOKS];
+uint32_t zoneLooksId = 0;
 String deviceId;
 
 static bool     stateDirty = false;
@@ -103,6 +106,43 @@ void stateTextTo(JsonObject o) {
   if (st.box[0] <= st.box[1]) { JsonArray b = o["box"].to<JsonArray>(); for (int i = 0; i < 4; i++) b.add(st.box[i]); }
 }
 
+void zonesClear() {
+  for (int z = 0; z < ZONE_LOOKS; z++) zoneLooks[z].set = false;
+  zoneLooksId = 0;
+}
+
+void zonesFrom(JsonVariantConst d) {
+  zonesClear();
+  for (JsonArrayConst a : d["zones"].as<JsonArrayConst>()) {
+    if (a.size() < 9) continue;
+    int z = a[0] | -1;
+    if (z < 0 || z >= ZONE_LOOKS) continue;
+    ZoneLook &l = zoneLooks[z];
+    l.set = true;
+    l.on  = a[1].as<bool>();
+    l.fx  = fxClamp(a[2] | 1);
+    l.pal = constrain(a[3] | 0, 0, PAL_COUNT - 1);
+    l.bri = constrain(a[4] | 255, 0, 255);
+    l.spd = constrain(a[5] | 96, 0, 255);
+    l.scl = constrain(a[6] | 128, 0, 255);
+    l.c1  = (a[7] | 0xFF0000UL) & 0xFFFFFF;
+    l.c2  = (a[8] | 0x00A000UL) & 0xFFFFFF;
+  }
+  zoneLooksId = d["zonesId"] | 0UL;
+}
+
+void zonesTo(JsonObject o) {
+  JsonArray arr;
+  for (int z = 0; z < ZONE_LOOKS; z++) {
+    const ZoneLook &l = zoneLooks[z];
+    if (!l.set) continue;
+    if (arr.isNull()) arr = o["zones"].to<JsonArray>();
+    JsonArray a = arr.add<JsonArray>();
+    a.add(z); a.add(l.on); a.add(l.fx); a.add(l.pal); a.add(l.bri); a.add(l.spd); a.add(l.scl); a.add(l.c1); a.add(l.c2);
+  }
+  if (zoneLooksId) o["zonesId"] = zoneLooksId;
+}
+
 void settingsLoad() {
   defaults();
 
@@ -148,6 +188,7 @@ void settingsLoad() {
       JsonArray dir = d["dir"].as<JsonArray>();
       if (dir.size() == 3) { st.hasDir = true; st.dx = dir[0]; st.dy = dir[1]; st.dz = dir[2]; }
       stateTextFrom(d);
+      zonesFrom(d);
     }
     f.close();
   }
@@ -174,6 +215,7 @@ static void stateSave() {
   d["spd"] = st.spd; d["scl"] = st.scl; d["c1"] = st.c1; d["c2"] = st.c2;
   if (st.hasDir) { JsonArray dir = d["dir"].to<JsonArray>(); dir.add(st.dx); dir.add(st.dy); dir.add(st.dz); }
   stateTextTo(d.as<JsonObject>());
+  zonesTo(d.as<JsonObject>());
   File f = LittleFS.open("/state.json", "w");
   if (f) { serializeJson(d, f); f.close(); }
 }

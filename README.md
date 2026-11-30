@@ -257,6 +257,7 @@ built-in effects and shows (with the app's brightness and current limit still ap
 | GET | `/api/time` | `{up}` – uptime clock (ms) used to line shows up with the music |
 | GET/POST | `/api/show?offset=&total=&id=[&final=1]` | Upload `{s:[zone,t0,t1,p0,fx,pal,bri,scl,rate,c1,c2,mode,cx,cy,cz,half,ymin,height,radius,…]}` – 19 integers per segment (or 23 with `&per=23`: then `hasDir,dx,dy,dz`; or 29 with `&per=29`, firmware 1.15+: then also text number (1 + its index in `t`, 0 = none), picture box (4) and countdown target (epoch seconds)), sorted by zone then time; `mode` 1 = each prop on its own, 2 = the group box that follows treated as one prop. With 29, the first chunk also carries `t: [texts]` |
 | POST/DELETE | `/api/message` | Firmware 1.15+: `{text, color, scale, start, until, zones:[[zone, a0, a1, b0, b1],…]}` scrolls a message over those props (start/until epoch ms; the box per prop as in `/api/state`); DELETE clears it |
+| POST | `/api/zones` | Firmware 1.16+: `{zones:[[zone, on, fx, pal, bri, spd, scl, c1, c2],…], zonesId}` gives those props their own look (bri: a share of the main brightness, before gamma), replacing any set before; the rest follow `/api/state`. A `/api/state` without `keepZones: true` clears them. `/api/info` reports `zoneLooks` and `zonesId` |
 | POST | `/api/show/play`, `/api/show/stop[?dark=1]` | `{id, start}` – start = controller uptime (ms) at show time 0; `dark=1` keeps every LED off until the next play or look change |
 
 Controllers advertise `_espectacle._tcp` over mDNS (and `_treelights._tcp`, for app versions from before the rename). Their network name comes from the controller's name (firmware 1.13+): "Front Tree" is `front-tree.local` and registers as `front-tree` with the router's DHCP (letters, digits and dashes; an empty name falls back to `espectacle-xxxxxx`). Renaming takes effect on `.local` straight away and in the router's DNS after the controller restarts.
@@ -375,13 +376,25 @@ under `espectacle/…`; availability on `espectacle/status`; entity IDs start `e
 server removes those old entities when it connects, so update any automations, scripts or dashboards
 that used them.
 
+**One prop at a time** (firmware 1.16+): each prop also gets its own light, e.g. `light.espectacle_wreath`
+(the first 30 props with LEDs). Turning it off, or giving it a brightness, effect or colour, takes that prop
+out of the main look while the rest carry on; the controllers draw it themselves. Its brightness is a share
+of the main brightness. Built-in effects only: Marquee, Countdown and Video run on all the lights. The effect
+*Same as all lights* puts it back. Any change to the main look (the Lights entity, the website's Look tab or
+the app) puts every prop back on it. Shows and schedules take over everything, and props go back to their own
+look when they end. A prop's own look survives a power cut. The website's Look tab says which props have one
+(its 3D view shows the main look everywhere) and can put them all back. Controllers on older firmware keep
+the main look on all their props.
+
 **Messages** scroll over everything on the chosen props (even with the lights off) for the set time. Firmware
 1.15+ draws them itself; older firmware (1.9+) gets them streamed to its overlay (DDP destination 3).
 
 **REST** (same password as the app, `Authorization: Bearer <password>`): `GET /api/ha/state`,
 `POST /api/ha/look {on, bri, effect, rgb, pal, spd, scl, text, target}`, `POST /api/ha/message {text,
 seconds, rgb}`, `DELETE /api/ha/message`, `POST /api/ha/show {show}`, `POST /api/ha/show/stop`,
-`POST /api/ha/schedules {enabled}`. The Settings tab shows ready-made `rest_command` YAML.
+`POST /api/ha/schedules {enabled}`, `POST /api/ha/prop {prop, on, bri, effect, rgb, pal, spd, scl}` (one prop,
+by name; `follow: true` puts it back on the main look), `POST /api/ha/props/follow` (every prop back). The
+Settings tab shows ready-made `rest_command` YAML.
 
 ## Schedules
 

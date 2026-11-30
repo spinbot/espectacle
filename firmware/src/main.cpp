@@ -145,6 +145,7 @@ static void fillState(JsonObject o) {
   if (st.hasDir) { JsonArray dir = o["dir"].to<JsonArray>(); dir.add(st.dx); dir.add(st.dy); dir.add(st.dz); }
   else o["dir"] = nullptr;
   stateTextTo(o);
+  zonesTo(o);
 }
 
 // ---------------------------------------------------------------- HTTP handlers
@@ -190,6 +191,8 @@ static void handleInfo() {
   d["ddp"] = ddpActive();
   d["ntp"] = ntpSynced;
   d["textFx"] = true;                  // draws Marquee, Countdown and messages itself (firmware 1.15+)
+  d["zoneLooks"] = true;               // props can have their own looks: POST /api/zones (firmware 1.16+)
+  d["zonesId"] = zoneLooksId;
   JsonArray arr = d["strings"].to<JsonArray>();
   for (int i = 0; i < cfg.nStrings; i++) {
     JsonObject s = arr.add<JsonObject>();
@@ -282,9 +285,23 @@ static void handleStatePost() {
   // (an older app) leaves Marquee and Countdown to the server's stream.
   if (d.containsKey("text") || d["fx"].is<int>()) stateTextFrom(d.as<JsonVariantConst>());
   applyClock(d);
+  // A plain look change sets every prop; the server restoring the look after a show keeps the props' own.
+  if (!(d["keepZones"] | false)) zonesClear();
   if (scanActive()) scanSet(false);
   showStop();             // changing the look from the app overrides a playing show
   showBlackout(false);
+  stateMarkDirty();
+  handleStateGet();
+}
+
+// POST /api/zones {"zones": [[zone, on, fx, pal, bri, spd, scl, c1, c2], ...], "zonesId": n}: props' own
+// looks (firmware 1.16+), replacing any set before; zones not listed follow the main look. bri is a share
+// of the master brightness. An empty list clears them. Doesn't stop a playing show (shows take over
+// everything; the props' looks come back after it).
+static void handleZones() {
+  JsonDocument d;
+  if (!readBody(d)) return;
+  zonesFrom(d.as<JsonVariantConst>());
   stateMarkDirty();
   handleStateGet();
 }
@@ -586,6 +603,7 @@ static void httpBegin() {
   server.on("/api/config", HTTP_POST, handleConfig);
   server.on("/api/state", HTTP_GET, handleStateGet);
   server.on("/api/state", HTTP_POST, handleStatePost);
+  server.on("/api/zones", HTTP_POST, handleZones);
   server.on("/api/sync", HTTP_POST, handleSync);
   server.on("/api/scan", HTTP_POST, handleScan);
   server.on("/api/solo", HTTP_POST, handleSolo);

@@ -8,6 +8,7 @@ import type { Controllers } from './controllers.js';
 import type { Scheduler } from './scheduler.js';
 import type { Streamer } from './streamer.js';
 import type { Settings } from './settings.js';
+import { PROP_EFFECTS, propEffect, type PropLooks, type PropLook } from './proplooks.js';
 
 export interface LookUpdate {
   on?: boolean;
@@ -19,17 +20,25 @@ export interface LookUpdate {
   text?: string; media?: string; target?: number | null;
 }
 
+/** A prop's own look (Home Assistant per-prop lights); follow: back on the main look. */
+export interface PropUpdate extends LookUpdate { follow?: boolean }
+
+/** The effect name that puts a prop back on the main look (in Home Assistant's effect list). */
+export const FOLLOW = 'Same as all lights';
+
 export class Actions {
   private listeners: (() => void)[] = [];
 
   constructor(private storage: Storage, private controllers: Controllers, private scheduler: Scheduler,
-              private streamer: Streamer, private settings: Settings, private announce: () => void) {}
+              private streamer: Streamer, private settings: Settings, private announce: () => void,
+              readonly propLooks: PropLooks) {}
 
   /** Called after anything changes (so Home Assistant gets the new state). */
   onChange(f: () => void) { this.listeners.push(f); }
   changed() { for (const l of this.listeners) l(); }
 
   get effectNames() { return ALL_EFFECTS.map(e => e.name); }
+  get propEffectNames() { return [FOLLOW, ...PROP_EFFECTS.map(e => e.name)]; }
 
   state() {
     const d = this.storage.get().data;
@@ -48,7 +57,57 @@ export class Actions {
       schedules: st.enabled,
       message: this.streamer.message?.text ?? null,
       shows: showsOf(d).map(x => x.name),
+      props: this.propLooks.props().map(p => {
+        const e = this.propLooks.effective(p.id, s);
+        return { id: p.id, name: p.name, own: e.own, on: e.on, bri: e.bri, effect: e.own ? fxInfo(e.fx)?.name ?? String(e.fx) : FOLLOW,
+          rgb: [(e.c1 >> 16) & 255, (e.c1 >> 8) & 255, e.c1 & 255] as [number, number, number] };
+      }),
     };
+  }
+
+  /** A prop by name or id, among those that can have their own look. */
+  private prop(nameOrId: string) {
+    const key = String(nameOrId ?? '').trim().toLowerCase();
+    const list = this.propLooks.props();
+    const p = list.find(x => x.id.toLowerCase() === key) ?? list.find(x => x.name.toLowerCase() === key);
+    if (!p) throw new Error(`no prop called "${nameOrId}" (only the first 30 props with LEDs can have their own look)`);
+    return p;
+  }
+
+  /**
+   * Gives one prop its own look (on/off, brightness, effect, colour...), starting from what it shows now;
+   * `follow` (or the effect "Same as all lights") puts it back on the main look.
+   */
+  async setPropLook(nameOrId: string, u: PropUpdate) {
+    const p = this.prop(nameOrId);
+    if (u.follow || u.effect === FOLLOW) {
+      await this.propLooks.set(p.id, null);
+      return this.state();
+    }
+    const main = this.storage.get().data.state;
+    const { own: _, ...cur } = this.propLooks.effective(p.id, main);
+    const l: PropLook = { ...cur };
+    if (propEffect(l.fx) == null) l.fx = 0;                  // following a text or video look: start from Solid
+    if (u.on !== undefined) l.on = !!u.on;
+    if (u.bri !== undefined) l.bri = clamp(Math.round(u.bri), 0, 255);
+    if (u.effect !== undefined) {
+      const fx = propEffect(u.effect);
+      if (fx == null) throw new Error(`"${u.effect}" can't run on one prop (text and video effects only run on all lights)`);
+      l.fx = fx;
+    }
+    if (u.pal !== undefined) {
+      const pal = typeof u.pal === 'number' ? PALETTES[u.pal] : PALETTES.find(x => x.name.toLowerCase() === String(u.pal).toLowerCase());
+      if (pal) l.pal = pal.id;
+    }
+    if (u.rgb) {
+      l.c1 = ((u.rgb[0] & 255) << 16) | ((u.rgb[1] & 255) << 8) | (u.rgb[2] & 255);
+      if (fxInfo(l.fx)?.usesPalette) l.pal = 0;
+    }
+    if (u.spd !== undefined) l.spd = clamp(Math.round(u.spd), 0, 255);
+    if (u.scl !== undefined) l.scl = clamp(Math.round(u.scl), 0, 255);
+    if (l.on && !l.bri) l.bri = 255;
+    await this.propLooks.set(p.id, l);
+    return this.state();
   }
 
   /** Changes the normal look: saved to the project (the app and website follow) and sent to the lights. */
@@ -79,6 +138,7 @@ export class Actions {
     if (u.target !== undefined) s.target = u.target;
     if (s.on) s.bri = s.bri || 128;
     data.state = s;
+    await this.propLooks.clear();         // the main look is for every prop (the controllers clear theirs too)
     const saved = await this.storage.put(data, env.revision, true);
     if (saved) this.announce();
     this.streamer.setLive(s);

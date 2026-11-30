@@ -2,7 +2,7 @@
 #pragma once
 #include <Arduino.h>
 
-#define FW_VERSION   "1.15.3"
+#define FW_VERSION   "1.16.0"
 #define MAX_STRINGS  4
 #define MAX_LEDS     1500
 #ifndef DEFAULT_LED_PIN
@@ -43,8 +43,21 @@ struct State {
   int16_t  box[4];          // the picture's extent, measured by the sender (box[0] > box[1]: not given)
 };
 
-extern Config cfg;
-extern State  st;
+// A prop's own look (firmware 1.16+; Home Assistant's per-prop lights, set by the server with
+// POST /api/zones). The LEDs of a zone with one ignore the main look `st`; shows still take over everything.
+// Any plain look change (POST /api/state without "keepZones") clears them all.
+#define ZONE_LOOKS 32                 // MAX_ZONES (effects.h)
+struct ZoneLook {
+  bool     set;                       // has its own look (else it follows st)
+  bool     on;
+  uint8_t  fx, pal, bri, spd, scl;    // bri: a share of the master brightness (st.bri)
+  uint32_t c1, c2;
+};
+
+extern Config   cfg;
+extern State    st;
+extern ZoneLook zoneLooks[ZONE_LOOKS];
+extern uint32_t zoneLooksId;          // the server's id for the current set (0: none)
 extern String deviceId;     // last 3 MAC bytes, hex
 
 bool   validPin(int pin);    // GPIOs that are safe for LED data on this chip

@@ -77,8 +77,10 @@ export async function renderSettings(box: HTMLElement, data: () => AppData) {
     </div>
 
     <h2>Home Assistant</h2>
-    <p class="hint">With MQTT, ESPectacle appears in Home Assistant by itself (MQTT discovery): a light (on/off, brightness,
-      effect, colour), a Show picker, a Schedules switch, a Message box, a Stop button and a Now-playing sensor.
+    <p class="hint">With MQTT, ESPectacle appears in Home Assistant by itself (MQTT discovery): a Lights light (on/off, brightness,
+      effect, colour) for everything, a light for each prop (the first 30 with LEDs; firmware 1.16+) that gives it its own
+      look until the main look changes again (effect <i>Same as all lights</i> puts it back), a Show picker, a Schedules switch,
+      a Message box, a Stop button and a Now-playing sensor.
       Use your broker, e.g. the Mosquitto add-on, and its login.</p>
     <label class="toggle"><input type="checkbox" data-k="enabled" ${s.mqtt.enabled ? 'checked' : ''}> Connect to MQTT</label>
     <div class="grid2">
@@ -124,7 +126,9 @@ export async function renderSettings(box: HTMLElement, data: () => AppData) {
     payload: '{"show": "{{ show }}"}'</pre>
     <p class="hint">Also: <code>POST /api/ha/show/stop</code>, <code>POST /api/ha/schedules {"enabled": false}</code>,
       <code>DELETE /api/ha/message</code>, <code>GET /api/ha/state</code>. Look fields: on, bri (0–255), effect (name),
-      rgb [r,g,b], pal, spd, scl, text, target.</p>`;
+      rgb [r,g,b], pal, spd, scl, text, target. One prop: <code>POST /api/ha/prop {"prop": "Wreath", "on": false}</code>
+      (the same fields, bri as a share of the main brightness, no text or video effects; <code>"follow": true</code> puts it
+      back on the main look); <code>POST /api/ha/props/follow</code> puts every prop back.</p>`;
 
   const q = <T extends HTMLElement>(sel: string) => box.querySelector<T>(sel)!;
   const status = q('[data-mqtt-status]');

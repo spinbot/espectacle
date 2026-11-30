@@ -22,6 +22,7 @@ import { Settings } from './settings.js';
 import { Actions } from './actions.js';
 import { HomeAssistant } from './homeassistant.js';
 import { Speakers } from './speakers.js';
+import { PropLooks } from './proplooks.js';
 import { Firmware, compareVersions } from './firmware.js';
 import { Builder } from './builder.js';
 import { request } from './controllers.js';
@@ -56,7 +57,8 @@ const timeZone = () => settings.get().timeZone !== 'UTC' ? settings.get().timeZo
 const streamer = new Streamer(() => storage.get().data, media, timeZone, controllers);
 const speakers = new Speakers(settings);
 const scheduler = new Scheduler(() => storage.get().data, controllers, streamer, speakers);
-const actions = new Actions(storage, controllers, scheduler, streamer, settings, () => announce());
+const propLooks = new PropLooks(dataDir, () => storage.get().data, controllers);
+const actions = new Actions(storage, controllers, scheduler, streamer, settings, () => announce(), propLooks);
 const homeAssistant = new HomeAssistant(settings, actions);
 
 // Browsers watching for changes (Server-Sent Events): told the new revision when anyone saves.
@@ -122,8 +124,11 @@ export function makeApp() {
       res.status(400).json({ error: 'body must be {baseRevision, data}' });
       return;
     }
+    const before = JSON.stringify(storage.get().data.state);
     const saved = await storage.put(data as AppData, Number(baseRevision), force === true);
     if (!saved) { res.status(409).json({ error: 'conflict', ...storage.get() }); return; }
+    // The look was changed (website or app): it's for every prop again, as on the controllers.
+    if (JSON.stringify((data as AppData).state) !== before) void propLooks.clear();
     res.json({ revision: saved.revision, updated: saved.updated });
     announce();
     scheduler.poke();
@@ -398,6 +403,8 @@ export function makeApp() {
   app.delete('/api/ha/message', act(() => actions.clearMessage()));
   app.post('/api/ha/show', express.json(), act(b => actions.playShow(String(b.show ?? b.name ?? b.id ?? ''))));
   app.post('/api/ha/show/stop', act(() => actions.stopShow()));
+  app.post('/api/ha/prop', express.json(), act(b => actions.setPropLook(String(b.prop ?? b.name ?? b.id ?? ''), b)));
+  app.post('/api/ha/props/follow', act(async () => { await propLooks.followAll(); return actions.state(); }));
   app.post('/api/ha/schedules', express.json(), act(b => actions.setSchedules(b.enabled !== false)));
 
   // ---- music on a Home Assistant speaker ----
@@ -515,6 +522,9 @@ async function main() {
   await firmware.init();
   await streamer.init();
   scheduler.start();
+  await propLooks.init();
+  propLooks.start();
+  propLooks.onChange(() => actions.changed());
   homeAssistant.start();
   makeApp().listen(port, () => {
     console.log(`ESPectacle server on http://0.0.0.0:${port}  (data: ${dataDir})`);

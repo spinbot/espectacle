@@ -221,7 +221,8 @@ export class Scheduler {
     this.stopMusic();
     const data = this.project();
     if (activeSchedule(data.schedule, new Date())) { this.activeId = null; await this.tick(); return; }
-    await Promise.allSettled(data.controllers.map(c => request(c.host, 'POST', '/api/state', this.controllers.stateBody(data.state))));
+    // keepZones: props with their own look (Home Assistant) go back to it, not to the main look.
+    await Promise.allSettled(data.controllers.map(c => request(c.host, 'POST', '/api/state', { ...this.controllers.stateBody(data.state), keepZones: true })));
   }
 
   private async waitIdle() {
@@ -286,7 +287,7 @@ export class Scheduler {
     const data = this.project();
     console.log(`scheduler: "${s?.name ?? 'schedule'}" ended`);
     await Promise.allSettled(data.controllers.map(c => s?.after === 'look'
-      ? request(c.host, 'POST', '/api/state', this.controllers.stateBody(data.state))
+      ? request(c.host, 'POST', '/api/state', { ...this.controllers.stateBody(data.state), keepZones: true })
       : request(c.host, 'POST', '/api/show/stop?dark=1')));
   }
 

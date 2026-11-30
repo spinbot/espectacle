@@ -1,5 +1,6 @@
-// Home Assistant over MQTT: announces ESPectacle with MQTT discovery (a light, a show select, a schedules
-// switch, a message text, a stop button and a "now playing" sensor) and follows their commands.
+// Home Assistant over MQTT: announces ESPectacle with MQTT discovery (a light for all the lights, a light
+// per prop, a show select, a schedules switch, a message text, a stop button and a "now playing" sensor)
+// and follows their commands.
 // Configure the broker on the website (Settings tab); HA's Mosquitto add-on works out of the box.
 import mqtt, { type MqttClient } from 'mqtt';
 import type { Actions } from './actions.js';
@@ -50,7 +51,7 @@ export class HomeAssistant {
       this.status = 'Connected';
       this.last.clear();
       c.publish(`${BASE}/status`, 'online', { retain: true, qos: 1 });
-      c.subscribe([`${BASE}/+/set`, `${BASE}/stop/press`, `${m.prefix || 'homeassistant'}/status`]);
+      c.subscribe([`${BASE}/+/set`, `${BASE}/prop/+/set`, `${BASE}/stop/press`, `${m.prefix || 'homeassistant'}/status`]);
       this.removeOld();
       this.publishDiscovery();
       this.publishState();
@@ -89,6 +90,29 @@ export class HomeAssistant {
     });
     conf('button', 'stop', { name: 'Stop show', icon: 'mdi:stop', command_topic: `${BASE}/stop/press` });
     conf('sensor', 'playing', { name: 'Now playing', icon: 'mdi:play-circle', state_topic: `${BASE}/playing/state` });
+
+    // A light per prop (the first 30 with LEDs): its own look, or "Same as all lights".
+    const looks = this.actions.propLooks;
+    const now = st.props.map(p => propKey(p.id));
+    for (const p of st.props) {
+      const k = propKey(p.id);
+      const payload = JSON.stringify({ ...common, unique_id: `espectacle_prop_${k}`, object_id: `espectacle_${slug(p.name) || k}`,
+        name: p.name, icon: 'mdi:string-lights', schema: 'json', command_topic: `${BASE}/prop/${k}/set`, state_topic: `${BASE}/prop/${k}/state`,
+        brightness: true, effect: true, effect_list: this.actions.propEffectNames, supported_color_modes: ['rgb'] });
+      this.pub(`${this.prefix}/light/${BASE}/prop_${k}/config`, payload, true);
+    }
+    // Props that were deleted (or are no longer among the first 30): remove them from Home Assistant.
+    const gone = looks.announced.filter(k => !now.includes(k));
+    for (const k of gone) {
+      c.publish(`${this.prefix}/light/${BASE}/prop_${k}/config`, '', { retain: true, qos: 1 });
+      c.publish(`${BASE}/prop/${k}/state`, '', { retain: true, qos: 1 });
+      this.last.delete(`${this.prefix}/light/${BASE}/prop_${k}/config`);
+      this.last.delete(`${BASE}/prop/${k}/state`);
+    }
+    if (gone.length || now.some(k => !looks.announced.includes(k))) {
+      looks.announced = now;
+      void looks.save();
+    }
   }
 
   /**
@@ -113,6 +137,12 @@ export class HomeAssistant {
     this.pub(`${BASE}/show/state`, st.show && st.shows.includes(st.show) ? st.show : NONE, true);
     this.pub(`${BASE}/schedules/state`, st.schedules ? 'ON' : 'OFF', true);
     this.pub(`${BASE}/message/state`, st.message ?? '', true);
+    for (const p of st.props) {
+      this.pub(`${BASE}/prop/${propKey(p.id)}/state`, JSON.stringify({
+        state: p.on && (p.own || st.on) ? 'ON' : 'OFF', brightness: p.bri, effect: p.effect, color_mode: 'rgb',
+        color: { r: p.rgb[0], g: p.rgb[1], b: p.rgb[2] },
+      }), true);
+    }
     this.pub(`${BASE}/playing/state`, st.show ? `${st.show}${st.schedule && !st.showManual ? ` (${st.schedule})` : ''}` : st.on ? st.effect : 'Off', true);
   }
 
@@ -127,6 +157,19 @@ export class HomeAssistant {
     try {
       if (topic === `${this.prefix}/status`) {         // Home Assistant restarted: announce again
         if (payload === 'online') { this.last.clear(); this.publishDiscovery(); this.publishState(); }
+        return;
+      }
+      const prop = topic.match(new RegExp(`^${BASE}/prop/([0-9a-f]+)/set$`));
+      if (prop) {
+        const p = this.actions.state().props.find(x => propKey(x.id) === prop[1]);
+        if (!p) return;
+        const j = JSON.parse(payload);
+        await this.actions.setPropLook(p.id, {
+          on: j.state ? j.state === 'ON' : undefined,
+          bri: typeof j.brightness === 'number' ? j.brightness : undefined,
+          effect: j.effect, rgb: j.color ? [j.color.r, j.color.g, j.color.b] : undefined,
+        });
+        this.publishState();
         return;
       }
       switch (topic) {
@@ -154,3 +197,8 @@ export class HomeAssistant {
 
   stop() { clearInterval(this.timer); this.client?.end(true); }
 }
+
+/** A prop's id as it appears in topics and Home Assistant ids (lower-case hex, no dashes). */
+const propKey = (id: string) => id.toLowerCase().replace(/[^0-9a-f]/g, '');
+/** A name as part of an entity id ("Mega tree" -> "mega_tree"). */
+const slug = (name: string) => name.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40);

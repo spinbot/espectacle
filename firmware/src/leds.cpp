@@ -36,6 +36,8 @@ static bool      mapped = false;
 static uint32_t  baseIdx = 0;
 static uint32_t  geoId = 0;
 static FxCtx     zoneCtx[MAX_ZONES];
+static FxCtx     ownCtx[MAX_ZONES];       // props with their own look (zoneLooks), when no show is playing
+static uint32_t  ownMask = 0;             // ... which zones those are, this frame
 
 // The message overlay (ledsMessage): one picture per plant.
 static struct {
@@ -278,6 +280,7 @@ static void measureTextBoxes(bool show) {
   for (int z = 0; z < n; z++) { box[z][0] = box[z][2] = 32767; box[z][1] = box[z][3] = -32767; }
   for (uint16_t i = 0; i < total; i++) {
     if (geo[i].zone == OTHER_ZONE) continue;
+    if (!show && geo[i].zone < MAX_ZONES && ((ownMask >> geo[i].zone) & 1)) continue;   // not in the main look's picture
     int z = show ? (geo[i].zone < MAX_ZONES ? geo[i].zone : 0) : 0;
     FxCtx &c = zoneCtx[z];
     if (c.dark || !c.needBox || c.textSlot < 0) continue;
@@ -335,13 +338,32 @@ static void renderFrame() {
   const uint8_t *overlay = ddpOverlay();  // messages from the server: drawn over everything
   bool message = ledsMessageActive();     // ... or drawn here (firmware 1.15+)
   bool off = false;
+  // Props with their own look (firmware 1.16+): each gets its own context, the rest follow st.
+  ownMask = 0;
+  bool ownLit = false;
+  if (!show && !showBlackedOut()) {
+    for (int z = 0; z < MAX_ZONES && z < ZONE_LOOKS; z++) {
+      const ZoneLook &l = zoneLooks[z];
+      if (!l.set || z == OTHER_ZONE) continue;
+      ownMask |= 1UL << z;
+      if (l.on && l.bri) {
+        FxParams q = {l.fx, l.pal, l.bri, l.scl, fxRateFromSpeed(l.spd), l.c1, l.c2, 0, 0, 0, 0, nullptr};
+        fxPrepare(ownCtx[z], q, nowMs());
+        ownLit = true;
+      } else {
+        ownCtx[z].dark = true;
+      }
+    }
+  }
   if (!show) {
-    if (!st.on || showBlackedOut()) {
+    if (showBlackedOut() || (!st.on && !ownLit)) {
       if (!overlay && !message) {
         if (!darkShown) { clearAll(); showAll(); darkShown = true; }
         return;
       }
       off = true;                           // lights off, but a message is showing
+    } else if (!st.on) {
+      zoneCtx[0].dark = true;               // only props with their own look are lit
     } else {
       FxParams p = {st.fx, st.pal, 255, st.scl, fxRateFromSpeed(st.spd), st.c1, st.c2, st.dx, st.dy, st.dz, st.hasDir, nullptr};
       FxText tx;
@@ -363,7 +385,8 @@ static void renderFrame() {
   uint8_t *p = fb;
   const uint8_t *layer = ddpLayer();      // online effects (streamed by the server)
   for (uint16_t i = 0; i < total; i++) {
-    const FxCtx &c = zoneCtx[show && geo[i].zone < MAX_ZONES ? geo[i].zone : 0];
+    uint8_t zi = geo[i].zone < MAX_ZONES ? geo[i].zone : 0;
+    const FxCtx &c = show ? zoneCtx[zi] : ((ownMask >> zi) & 1) ? ownCtx[zi] : zoneCtx[0];
     uint32_t col = 0;
     if (!c.dark && !off) {
       if (fxUsesLayer(c)) col = layer ? ((uint32_t)layer[i * 3] << 16) | ((uint32_t)layer[i * 3 + 1] << 8) | layer[i * 3 + 2] : 0;
