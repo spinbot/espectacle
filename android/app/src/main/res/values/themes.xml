@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The website's background, so nothing flashes grey before the Compose screens draw. -->
+    <color name="espectacle_bg">#0B0F17</color>
+    <style name="Theme.ESPectacle" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/espectacle_bg</item>
+        <item name="android:colorBackground">@color/espectacle_bg</item>
+    </style>
+</resources>

@@ -1,25 +1,26 @@
 package io.github.spinbot.espectacle
 
 import android.Manifest
-import android.app.Activity
 import android.content.Context
 import android.content.pm.PackageManager
-import android.graphics.Color
 import android.opengl.GLES20
 import android.opengl.GLSurfaceView
 import android.opengl.Matrix
 import android.os.Bundle
-import android.view.Gravity
 import android.view.MotionEvent
-import android.view.View
 import android.view.WindowManager
-import android.widget.CheckBox
-import android.widget.FrameLayout
-import android.widget.LinearLayout
-import android.widget.ProgressBar
-import android.widget.SeekBar
-import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.viewinterop.AndroidView
 import com.google.ar.core.ArCoreApk
 import com.google.ar.core.Config
 import com.google.ar.core.Session
@@ -31,16 +32,20 @@ import javax.microedition.khronos.opengles.GL10
 import kotlin.math.hypot
 
 /** Full-screen camera view that scans one prop and saves its map to the server. */
-class ScanActivity : Activity(), GLSurfaceView.Renderer {
+class ScanActivity : ComponentActivity(), GLSurfaceView.Renderer {
     private val bg = Executors.newSingleThreadExecutor()
     private lateinit var glView: GLSurfaceView
     private var session: Session? = null
     private var installRequested = false
     private var engine: ScanEngine? = null
-    private var job: ScanJob? = null
-    private var state = EngineState()
-    private var saving = false
-    private var hasDepth = false
+
+    // what the overlay shows (ScanOverlay.kt)
+    private var job by mutableStateOf<ScanJob?>(null)
+    private var state by mutableStateOf(EngineState())
+    private var saving by mutableStateOf(false)
+    private var hasDepth by mutableStateOf(false)
+    private var settings by mutableStateOf(ScanSettings())
+    private var settingsOpen by mutableStateOf(false)
 
     private val background = BackgroundRenderer()
     private val markerRenderer = MarkerRenderer()
@@ -51,27 +56,25 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
     private var surfaceH = 1
     private var displayChanged = false
     private var textureSet = false
-
-    // views
-    private lateinit var tracking: TextView
-    private lateinit var title: TextView
-    private lateinit var instructions: TextView
-    private lateinit var summary: TextView
-    private lateinit var progress: ProgressBar
-    private lateinit var error: TextView
-    private lateinit var scanButton: android.widget.Button
-    private lateinit var saveButton: android.widget.Button
-    private lateinit var stopButton: android.widget.Button
-    private lateinit var flash: CheckBox
-    private lateinit var settingsPanel: LinearLayout
-    private var settings = ScanSettings()
+    private val density by lazy { resources.displayMetrics.density }
 
     private val server by lazy {
         val p = getSharedPreferences("server", Context.MODE_PRIVATE)
         Server(p.getString("url", "") ?: "", p.getString("password", "") ?: "")
     }
+    private val keepGood by lazy { intent.getBooleanExtra("keepGood", false) }
+
+    // Granted: onResume runs again when the permission dialog closes and opens the camera.
+    private var askedCamera = false
+    private val askCamera = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (!ok) {
+            Toast.makeText(this, "The scanner needs the camera to see the LEDs.", Toast.LENGTH_LONG).show()
+            finish()
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         glView = GLSurfaceView(this).apply {
@@ -82,104 +85,27 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
             renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
             setOnTouchListener { _, e -> if (e.action == MotionEvent.ACTION_UP) tapped(e.x, e.y); true }
         }
-        val rootView = FrameLayout(this)
-        rootView.addView(glView)
-        rootView.addView(buildOverlay())
-        setContentView(rootView)
+        setContent {
+            EspectacleTheme {
+                Box(Modifier.fillMaxSize()) {
+                    AndroidView(factory = { glView }, modifier = Modifier.fillMaxSize())
+                    ScanOverlay(
+                        state = state, name = job?.name, leds = job?.targets?.size ?: 0, keepGood = keepGood,
+                        hasDepth = hasDepth, saving = saving, settings = settings, settingsOpen = settingsOpen,
+                        onClose = ::finish,
+                        onToggleSettings = { settingsOpen = !settingsOpen },
+                        onSettings = { settings = it; engine?.updateSettings(it) },
+                        onScan = { settingsOpen = false; engine?.startPass() },
+                        onStop = { engine?.cancelPass() },
+                        onSave = ::save,
+                    )
+                }
+            }
+        }
         loadJob()
     }
 
-    // ---- the overlay ----
-
-    private fun buildOverlay(): View {
-        val panelColor = 0xD9202428.toInt()
-        val close = button("✕") { finish() }
-        tracking = text("", 13f).apply { gravity = Gravity.CENTER; setPadding(dp(8), dp(6), dp(8), dp(6)) }
-        val gear = button("Settings") { settingsPanel.visibility = if (settingsPanel.visibility == View.VISIBLE) View.GONE else View.VISIBLE }
-        val top = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            addView(close)
-            addView(tracking, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-            addView(gear)
-        }
-
-        title = text("Loading…", 16f, bold = true)
-        instructions = text("", 14f)
-        summary = text("", 14f)
-        progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { max = 1000; visibility = View.GONE }
-        error = text("", 13f, WARN)
-        scanButton = button("Scan from here") { engine?.startPass() }
-        saveButton = button("Save map") { save() }
-        stopButton = button("Stop pass") { engine?.cancelPass() }
-        flash = CheckBox(this).apply {
-            text = "Flash each LED (about five times slower, far fewer false readings)"
-            setTextColor(Color.WHITE)
-            setOnCheckedChangeListener { _, on -> settings.flash = on; engine?.updateSettings(settings) }
-        }
-        settingsPanel = column(
-            slider("LED brightness while scanning", 16, 255, settings.ledValue) { settings.ledValue = it; "$it" },
-            slider("Detection threshold (lower finds dimmer LEDs, higher ignores reflections)", 15, 120, settings.threshold) { settings.threshold = it; "$it" },
-            slider("Settle time (raise if LEDs are missed or mixed up)", 40, 400, settings.settleMs) { settings.settleMs = it; "$it ms" },
-            slider("Furthest apart two neighbouring LEDs can be", 3, 50, settings.maxStepCm) { settings.maxStepCm = it; "$it cm" },
-        ).apply { visibility = View.GONE }
-
-        val panel = column(settingsPanel, title, instructions, summary, progress, error,
-            row(scanButton, saveButton), stopButton, flash).apply {
-            setPadding(dp(14), dp(12), dp(14), dp(12))
-            background = rounded(panelColor, dp(18).toFloat())
-        }
-        return LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            padForSystemBars(dp(10))
-            addView(top)
-            addView(View(context), LinearLayout.LayoutParams(1, 0, 1f))
-            addView(panel)
-        }
-    }
-
-    private fun slider(label: String, min: Int, max: Int, value: Int, set: (Int) -> String): View {
-        val t = text("", 12f)
-        val bar = SeekBar(this).apply { this.max = max - min; progress = value - min }
-        fun show(v: Int) { t.text = "$label: ${set(v)}" }
-        show(value)
-        bar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(s: SeekBar?, p: Int, fromUser: Boolean) { show(p + min); engine?.updateSettings(settings) }
-            override fun onStartTrackingTouch(s: SeekBar?) {}
-            override fun onStopTrackingTouch(s: SeekBar?) {}
-        })
-        return column(t, bar)
-    }
-
-    private fun render(s: EngineState) {
-        state = s
-        tracking.text = s.trackingMessage
-        tracking.background = if (s.trackingMessage.isEmpty()) null else rounded(0xCC000000.toInt(), dp(14).toFloat())
-        val sum = s.summary
-        val keepGood = intent.getBooleanExtra("keepGood", false)
-        progress.visibility = if (s.passRunning) View.VISIBLE else View.GONE
-        progress.progress = (s.progress * 1000).toInt()
-        stopButton.visibility = if (s.passRunning) View.VISIBLE else View.GONE
-        scanButton.visibility = if (s.passRunning) View.GONE else View.VISIBLE
-        saveButton.visibility = if (!s.passRunning && s.resultsReady && sum.measured > 0) View.VISIBLE else View.GONE
-        flash.visibility = if (s.passRunning) View.GONE else View.VISIBLE
-        scanButton.isEnabled = s.trackingOK && !saving && job != null
-        saveButton.isEnabled = !saving
-        scanButton.text = if (s.passCount == 0) "Scan from here" else "Scan another side"
-        instructions.text = when {
-            s.passRunning -> "Pass ${s.passCount + 1} – hold steady, keep the whole prop in view. ${s.seenThisPass} LEDs seen."
-            s.passCount == 0 && keepGood -> "Only LEDs without a good position are scanned, plus a few good ones so the scan can be lined up with the saved one. Stand where some of those are visible."
-            s.passCount == 0 && hasDepth -> "Stand where the prop is normally viewed from, far enough back to fit all of it in view, then start the first pass."
-            s.passCount == 0 -> "This phone has no depth sensing, so each LED must be seen from at least two sides. Start in front of the prop with all of it in view."
-            sum.triangulated == sum.total -> "Every LED is located from two sides. Save the map."
-            sum.measured == sum.total -> "Every LED located. Scan another side to turn the yellow ones green (green ones are skipped), or save."
-            else -> "Walk to another side of the prop (keep the camera pointing at it as you move) and scan again. Only LEDs that aren't green yet are lit. Tap a marker in the wrong place to discard it."
-        }
-        summary.visibility = if (s.passCount > 0 || keepGood) View.VISIBLE else View.GONE
-        summary.text = "● ${sum.triangulated} good   ● ${sum.depth} depth only   ● ${sum.interpolated + sum.missing} not seen    ${sum.measured}/${sum.total}"
-        error.text = s.errorMessage ?: ""
-        error.visibility = if (s.errorMessage.isNullOrEmpty()) View.GONE else View.VISIBLE
-    }
+    private fun render(s: EngineState) { state = s }
 
     // ---- loading and saving ----
 
@@ -190,9 +116,7 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
                 val j = server.job(id)
                 runOnUiThread {
                     job = j
-                    title.text = "${j.name} · ${j.targets.size} LEDs"
-                    engine?.startSession(j, intent.getBooleanExtra("keepGood", false))
-                    render(state)
+                    engine?.startSession(j, keepGood)
                 }
             } catch (e: Exception) {
                 runOnUiThread { Toast.makeText(this, "Couldn't load the prop: ${e.message}", Toast.LENGTH_LONG).show(); finish() }
@@ -204,7 +128,6 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
         val e = engine ?: return
         val j = job ?: return
         saving = true
-        render(state)
         e.post {
             when (val r = e.buildMap()) {
                 is ScanEngine.MapResult.Failed -> runOnUiThread { saving = false; render(state.copy(errorMessage = r.why)) }
@@ -229,7 +152,7 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
         // Nearest measured marker on screen within 40 dp (GL thread: markers and matrices live there).
         glView.queueEvent {
             var best = -1
-            var bestD = dp(40).toFloat()
+            var bestD = 40 * density
             val v = FloatArray(4)
             for (m in e.markers) {
                 if (m.quality == Quality.INTERPOLATED) continue
@@ -249,7 +172,7 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
     override fun onResume() {
         super.onResume()
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(arrayOf(Manifest.permission.CAMERA), 1)
+            if (!askedCamera) { askedCamera = true; askCamera.launch(Manifest.permission.CAMERA) }
             return
         }
         if (session == null) {
@@ -267,7 +190,7 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
                 session = s
                 engine = ScanEngine(hasDepth, { runOnUiThread(it) }) { render(it) }.also { en ->
                     en.updateSettings(settings)
-                    job?.let { en.startSession(it, intent.getBooleanExtra("keepGood", false)) }
+                    job?.let { en.startSession(it, keepGood) }
                 }
             } catch (e: UnavailableException) {
                 Toast.makeText(this, "This phone can't run the scanner: Google Play Services for AR is needed (${e.javaClass.simpleName}).", Toast.LENGTH_LONG).show()
@@ -301,14 +224,6 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
         super.onDestroy()
     }
 
-    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, results: IntArray) {
-        super.onRequestPermissionsResult(requestCode, permissions, results)
-        if (results.isEmpty() || results[0] != PackageManager.PERMISSION_GRANTED) {
-            Toast.makeText(this, "The scanner needs the camera to see the LEDs.", Toast.LENGTH_LONG).show()
-            finish()
-        }
-    }
-
     // ---- GLSurfaceView.Renderer (GL thread) ----
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
@@ -339,6 +254,6 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
         frame.camera.getViewMatrix(view, 0)
         frame.camera.getProjectionMatrix(proj, 0, 0.05f, 100f)
         Matrix.multiplyMM(viewProj, 0, proj, 0, view, 0)
-        markerRenderer.draw(e.markers, e.markersVersion, viewProj, dp(12).toFloat())
+        markerRenderer.draw(e.markers, e.markersVersion, viewProj, 12 * density)
     }
 }

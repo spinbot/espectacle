@@ -1,7 +1,22 @@
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
+// Screenshot tests, only with -Pscreens (./gradlew -Pscreens recordPaparazziDebug): Paparazzi draws every
+// screen on the computer, no phone needed, into app/src/test/snapshots/images. Kept out of the normal
+// build so a Paparazzi that doesn't suit this Android Gradle plugin version can't break the APK.
+buildscript {
+    if (project.hasProperty("screens")) {
+        repositories { gradlePluginPortal(); google(); mavenCentral() }
+        dependencies { classpath("app.cash.paparazzi:paparazzi-gradle-plugin:1.3.5") }
+    }
+}
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.compose")
 }
+val screens = project.hasProperty("screens")
+if (screens) apply(plugin = "app.cash.paparazzi")
 
 // Version from the release tag (v1.15.0 -> 1.15.2, version code 11500), else from the line below.
 val version = (System.getenv("GITHUB_REF_NAME")?.takeIf { it.matches(Regex("v\\d+\\.\\d+\\.\\d+")) }?.removePrefix("v")) ?: "1.15.2"
@@ -42,11 +57,27 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions {
-        jvmTarget = "17"
+    buildFeatures {
+        compose = true
     }
+    if (screens) sourceSets.getByName("test").java.srcDir("src/screens/java")
+}
+
+kotlin {
+    compilerOptions { jvmTarget.set(JvmTarget.JVM_17) }
 }
 
 dependencies {
     implementation("com.google.ar:core:1.45.0")
+
+    // The screens: Jetpack Compose with Material 3. Previews.kt shows them in Android Studio.
+    implementation(platform("androidx.compose:compose-bom:2024.12.01"))
+    implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.material:material-icons-core")
+    implementation("androidx.compose.ui:ui")
+    implementation("androidx.compose.ui:ui-tooling-preview")
+    debugImplementation("androidx.compose.ui:ui-tooling")
+    implementation("androidx.activity:activity-compose:1.9.3")
+
+    testImplementation("junit:junit:4.13.2")
 }

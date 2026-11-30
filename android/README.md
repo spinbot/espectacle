@@ -38,8 +38,13 @@ accepts it where it's seen each time: slower, but far fewer false readings from 
 
 ## Build
 
-Open the `android` folder in Android Studio, or `./gradlew assembleDebug` (JDK 17). The app is plain
-Kotlin with the platform UI and ARCore, no other libraries.
+Open the `android` folder in Android Studio, or `./gradlew assembleDebug` (JDK 17). The screens are
+Jetpack Compose with Material 3 in the website's colours (`Ui.kt`, `HomeScreens.kt`, `ScanOverlay.kt`);
+the scanning is ARCore.
+
+To see every screen without a phone: open `Previews.kt` in Android Studio (Split or Design view), or
+`./gradlew -Pscreens recordPaparazziDebug` for PNGs in `app/src/test/snapshots/images` (the Android
+workflow uploads them as `android-screens`).
 
 `ScanEngine.kt`, `Solver.kt` and `SpotFinder.kt` are ports of the iPhone app's `ScanEngine.swift` and
 `Solver.swift`; keep them in step. The server endpoints it uses are `GET /api/scan/props`,

@@ -1,57 +1,75 @@
 package io.github.spinbot.espectacle
 
-import android.content.Context
-import android.graphics.Color
-import android.graphics.drawable.GradientDrawable
-import android.util.TypedValue
-import android.view.View
-import android.widget.Button
-import android.widget.LinearLayout
-import android.widget.TextView
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
+import androidx.compose.material3.Typography
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
-// Small helpers for building the (few) screens in code.
+// The look: the website's dark palette (server/web/public/style.css) on Material 3.
 
-fun Context.dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+object Palette {
+    val bg = Color(0xFF0B0F17)
+    val panel = Color(0xFF111827)
+    val panel2 = Color(0xFF1A2333)
+    val line = Color(0xFF263045)
+    val text = Color(0xFFE5E7EB)
+    val muted = Color(0xFF94A3B8)
+    val accent = Color(0xFF22C55E)
+    val accentDim = Color(0xFF12331F)
+    val warn = Color(0xFFF59E0B)
+    val err = Color(0xFFF87171)
 
-fun Context.text(s: CharSequence = "", sizeSp: Float = 15f, color: Int = Color.WHITE, bold: Boolean = false) = TextView(this).apply {
-    text = s
-    setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp)
-    setTextColor(color)
-    if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
+    // The scan markers (Renderers.kt): located from two sides, from one side plus depth, estimated.
+    val good = Color(0xFF33D959)
+    val depth = Color(0xFFFFCC1A)
+    val estimated = Color(0xFF999999)
 }
 
-fun Context.button(label: String, onClick: () -> Unit) = Button(this).apply {
-    text = label
-    isAllCaps = false
-    setOnClickListener { onClick() }
-}
+private val colors = darkColorScheme(
+    primary = Palette.accent, onPrimary = Color(0xFF04210F),
+    primaryContainer = Palette.accentDim, onPrimaryContainer = Color(0xFFBBF7D0),
+    secondary = Palette.muted, onSecondary = Palette.bg,
+    secondaryContainer = Palette.panel2, onSecondaryContainer = Palette.text,
+    tertiary = Palette.warn, onTertiary = Color(0xFF2A1800),
+    background = Palette.bg, onBackground = Palette.text,
+    surface = Palette.bg, onSurface = Palette.text,
+    surfaceVariant = Palette.panel2, onSurfaceVariant = Palette.muted,
+    surfaceContainerLowest = Color(0xFF080B11), surfaceContainerLow = Color(0xFF0F1520),
+    surfaceContainer = Palette.panel, surfaceContainerHigh = Palette.panel2, surfaceContainerHighest = Color(0xFF222C3F),
+    outline = Color(0xFF3B4A66), outlineVariant = Palette.line,
+    error = Palette.err, onError = Color(0xFF2A0A0A),
+)
 
-fun Context.column(vararg children: View) = LinearLayout(this).apply {
-    orientation = LinearLayout.VERTICAL
-    children.forEach { addView(it) }
-}
+private val base = Typography()
+private val type = base.copy(
+    headlineMedium = base.headlineMedium.copy(fontWeight = FontWeight.SemiBold),
+    titleLarge = base.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+    titleMedium = base.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+    labelSmall = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp),
+)
 
-fun Context.row(vararg children: View, weights: Boolean = true) = LinearLayout(this).apply {
-    orientation = LinearLayout.HORIZONTAL
-    children.forEach { addView(it, if (weights) LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f) else LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)) }
-}
+private val shapes = Shapes(
+    small = RoundedCornerShape(10.dp), medium = RoundedCornerShape(16.dp), large = RoundedCornerShape(24.dp),
+)
 
-fun rounded(color: Int, radiusPx: Float) = GradientDrawable().apply { setColor(color); cornerRadius = radiusPx }
+@Composable
+fun EspectacleTheme(content: @Composable () -> Unit) =
+    MaterialTheme(colorScheme = colors, typography = type, shapes = shapes, content = content)
 
-const val ACCENT = 0xFF6FCF8E.toInt()
-const val MUTED = 0xFFAAB2BD.toInt()
-const val WARN = 0xFFF0B45A.toInt()
-
-/** Keeps a full-screen layout's content clear of the status and navigation bars (Android 15 draws edge to edge). */
-@Suppress("DEPRECATION")
-fun View.padForSystemBars(extraPx: Int) {
-    setOnApplyWindowInsetsListener { v, insets ->
-        val (l, t, r, b) = if (android.os.Build.VERSION.SDK_INT >= 30) {
-            val i = insets.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout())
-            listOf(i.left, i.top, i.right, i.bottom)
-        } else listOf(insets.systemWindowInsetLeft, insets.systemWindowInsetTop, insets.systemWindowInsetRight, insets.systemWindowInsetBottom)
-        v.setPadding(l + extraPx, t + extraPx, r + extraPx, b + extraPx)
-        insets
-    }
-    requestApplyInsets()
-}
+/** A small coloured dot (status, legend). */
+@Composable
+fun Dot(color: Color, size: Dp = 10.dp, modifier: Modifier = Modifier) =
+    Box(modifier.size(size).background(color, CircleShape))
