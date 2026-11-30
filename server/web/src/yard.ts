@@ -29,6 +29,13 @@ export class YardView {
   private markers: THREE.Sprite[] = [];
   /** While set, a plain click on the view (not a drag) is passed here (LED position editing). */
   onClick?: (clientX: number, clientY: number) => void;
+  /**
+   * While set, every press on the view is offered here first (moving props). Returning true takes the drag:
+   * the view stays put and the pointer goes to onDragMove (every finger on it, for twisting) until onDragEnd.
+   */
+  onDragStart?: (e: PointerEvent) => boolean;
+  onDragMove?: (e: PointerEvent, pointers: Map<number, { x: number; y: number }>) => void;
+  onDragEnd?: () => void;
 
   constructor(private host: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
@@ -57,6 +64,39 @@ export class YardView {
       down = null;
     });
     this.controls.listenToKeyEvents(el);
+
+    // Dragging things in the view (onDragStart): listened for on the host while the event travels down to
+    // the canvas, so the camera controls never see a press that was taken.
+    const pointers = new Map<number, { x: number; y: number }>();
+    let dragging = false;
+    host.addEventListener('pointerdown', e => {
+      if (e.target !== el) return;
+      if (dragging) {                              // another finger while dragging: twist (from where it lands)
+        pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        this.onDragMove?.(e, pointers);
+      } else {
+        if (!this.onDragStart?.(e)) return;
+        dragging = true;
+        pointers.clear();
+        pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      }
+      try { el.setPointerCapture(e.pointerId); } catch { /* not a live pointer */ }
+      el.focus({ preventScroll: true });
+      e.stopPropagation();
+      e.preventDefault();
+    }, true);
+    el.addEventListener('pointermove', e => {
+      if (!dragging || !pointers.has(e.pointerId)) return;
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      this.onDragMove?.(e, pointers);
+    });
+    const release = (e: PointerEvent) => {
+      if (!dragging || !pointers.has(e.pointerId)) return;
+      pointers.delete(e.pointerId);
+      if (!pointers.size) { dragging = false; this.onDragEnd?.(); }
+    };
+    el.addEventListener('pointerup', release);
+    el.addEventListener('pointercancel', release);
 
     const grid = new THREE.GridHelper(40, 40, 0x1c2538, 0x111827);
     this.scene.add(grid, this.rings);
@@ -193,6 +233,32 @@ export class YardView {
   resetView() {
     if (this.ledPos?.length) this.frame(this.ledPos);
     else { this.controls.target.set(0, 1, 0); this.camera.position.set(0, 3, 8); }
+  }
+
+  /** The ray from the camera through a point on the screen. */
+  private rayAt(clientX: number, clientY: number): THREE.Ray {
+    const r = this.renderer.domElement.getBoundingClientRect();
+    const ndc = new THREE.Vector2(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(ndc, this.camera);
+    return ray.ray;
+  }
+
+  /** Where the pointer meets the level plane at height `y` (null when it doesn't, or very far away). */
+  groundAt(clientX: number, clientY: number, y: number): THREE.Vector3 | null {
+    const ray = this.rayAt(clientX, clientY), p = new THREE.Vector3();
+    if (!ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -y), p)) return null;
+    return p.distanceTo(this.camera.position) > 300 ? null : p;
+  }
+
+  /** Where the pointer meets the upright plane through `at` that faces the camera (for moving up and down). */
+  uprightAt(clientX: number, clientY: number, at: THREE.Vector3): THREE.Vector3 | null {
+    const look = at.clone().sub(this.camera.position);
+    const n = new THREE.Vector3(look.x, 0, look.z);
+    if (n.lengthSq() < 1e-8) n.copy(look);       // looking straight down: face the camera instead
+    n.normalize();
+    const p = new THREE.Vector3();
+    return this.rayAt(clientX, clientY).intersectPlane(new THREE.Plane().setFromNormalAndCoplanarPoint(n, at), p) ? p : null;
   }
 
   /** Moves the orbit centre to the LED (or scan point, or ground) under the pointer, keeping the distance. */

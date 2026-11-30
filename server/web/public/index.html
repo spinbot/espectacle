@@ -87,6 +87,7 @@
     </aside>
     <main id="main">
       <div id="view">
+        <div id="move-hint" hidden></div>
         <div id="empty" class="empty" hidden>
           <h2>Nothing to show yet</h2>
           <p>Scan your props in the ESPectacle app and turn on server sync (Controllers tab → Server). They'll appear here.</p>
@@ -96,6 +97,7 @@
         <label>Yard scan <input id="vc-scan" type="range" min="0" max="0.6" step="0.01"></label>
         <label>LED glow <input id="vc-glow" type="range" min="1" max="5" step="0.1"></label>
         <label>Unlit LEDs <input id="vc-unlit" type="range" min="0" max="0.08" step="0.002"></label>
+        <button id="vc-move" class="secondary" aria-pressed="false" title="Drag props in the 3D view to move and turn them">Move props</button>
         <button id="vc-reset" class="secondary" title="Back to the whole yard">Reset view</button>
       </div>
       <div id="nav-hint">Drag to rotate · Right-drag or Shift-drag to move · Scroll or pinch to zoom to the pointer · Double-click to centre on a spot · Arrow keys move</div>

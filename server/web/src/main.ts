@@ -8,6 +8,7 @@ import type { AppData, LightState } from '../../shared/project.js';
 import { dirPicker, onDirArrow, onLookThrough, showDirArrow } from './dirpicker.js';
 import { renderPlants } from './plants.js';
 import { LedEditor } from './ledit.js';
+import { PropMover } from './move.js';
 import { OnlineFrame, lookSource } from '../../shared/onlineframe.js';
 import { controllerText, countdownTargetSec, isTextFx, pictureBox } from '../../shared/textfx.js';
 import { mediaPicker, previewFrames } from './mediapicker.js';
@@ -70,6 +71,12 @@ async function load() {
     onDirArrow((v, cam) => view.setDirArrow(v, cam));
     onLookThrough(v => view.lookAlong(v));
     $('vc-reset').onclick = () => view.resetView();
+    mover = new PropMover({
+      view, data: () => data, layout: () => layout,
+      moved: () => { rebuildLayout(); scheduleSave(); },
+      done: () => { scheduleSave(); buildPlants(); },
+      started: () => ledEditor?.stop(),
+    }, $<HTMLButtonElement>('vc-move'), $('move-hint'));
     viewControls();
     buildLookControls();
     document.querySelectorAll<HTMLButtonElement>('.tabs button').forEach(b => b.onclick = () => selectTab(b.dataset.tab!));
@@ -134,6 +141,7 @@ function closeShow() {
 
 /** After the project was swapped for a newer copy (another device, or a conflict). */
 function projectReplaced() {
+  mover?.reset();
   if (editor) editor.refresh(); else showList();
   if (!$('tab-schedule').hidden) buildSchedule();
 }
@@ -370,11 +378,13 @@ async function sendLive() {
 // ---------- plants ----------
 
 let ledEditor: LedEditor | null = null;
+let mover: PropMover | null = null;
 
 function buildPlants() {
   renderPlants($('plants'), {
     editLEDs: (p, box, ended) => {
       ledEditor?.stop();
+      mover?.set(false);                 // the LED editor uses the view's clicks
       ledEditor = new LedEditor({ view, data: () => data, layout: () => layout, changed: () => { rebuildLayout(); scheduleSave(); } },
         p, box, () => { ledEditor = null; ended(); });
     },

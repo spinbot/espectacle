@@ -59,9 +59,8 @@ On an S2 Mini, hold button `0` and tap `RST` to enter the bootloader before uplo
 **Ready-made firmware:** every [release](https://github.com/spinbot/espectacle/releases) has, for each
 board, `espectacle-<version>-<board>-factory.bin` (a complete image: flash it over USB at `0x0` with
 `esptool.py write_flash 0x0 …` or a browser flasher such as Adafruit's WebSerial ESPTool) and
-`espectacle-<version>-<board>.bin` (for updating a controller over WiFi from the website's Devices tab).
-These have no WiFi built in: the controller starts its setup hotspot. To have WiFi and the server
-address baked in, build on the server instead (below).
+`espectacle-<version>-<board>.bin` (for updating a controller over WiFi credentials from the website's Devices tab).
+These have no WiFi built in: the controller starts its setup hotspot. To have WiFi credentials and the server address baked in, build on the server instead (below).
 
 ESP32-S3 boards (DevKitC-1 style, recommended – dual core, more memory):
 
@@ -408,6 +407,11 @@ this angle; LED positions and prop placements don't change.
   spacing). Set the size, where the first LED is and how it is wired (zigzag,
   rows/columns, clockwise...), and the LED count directly or as LEDs per metre. No scanning needed.
 - **Clone** copies a prop's shape (scanned or drawn) half a metre to the right. Give the copy its own LEDs.
+- **Move props with the mouse** (website: *Move props* at the top right of the 3D view): drag a prop by its
+  lights or its ring across the ground; Shift-drag lifts or lowers it, Alt-drag turns it, and on a phone or
+  tablet a second finger twists it. Dragging empty space still turns the view. It saves when you let go and
+  the controllers get the new positions a moment later; ⌘/Ctrl+Z or *Undo* puts it back. The X/Y/Z and Turn
+  boxes on the Props tab follow along.
 - **LED ranges** let several props share one string: each range is a controller string, the first LED
   (numbered from 1) and a count; a prop's ranges run one after another. Props without ranges use the
   whole strings assigned to them, as before.

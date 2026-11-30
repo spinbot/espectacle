@@ -221,3 +221,13 @@ pre.code { background: var(--panel2); border: 1px solid var(--line); border-radi
 
 #sync .geo.ok { color: #6fcf8e; }
 #sync .geo.warn { color: #f0b45a; }
+
+/* moving props in the 3D view */
+#view-controls button.active { background: var(--accent); color: #05140b; border-color: var(--accent); }
+#move-hint[hidden] { display: none; }
+#move-hint { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); max-width: min(560px, calc(100% - 24px));
+  padding: 8px 12px; font-size: 12px; line-height: 1.45; background: rgba(17,24,39,0.88); border: 1px solid var(--line);
+  border-radius: 12px; z-index: 3; display: flex; flex-direction: column; gap: 6px; }
+#move-hint .sub { color: var(--muted); font-size: 11px; }
+#move-hint .row { display: flex; gap: 8px; justify-content: flex-end; }
+#move-hint button { font-size: 12px; padding: 4px 12px; }
