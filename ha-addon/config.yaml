@@ -1,5 +1,5 @@
 name: ESPectacle
-version: "1.15.3"
+version: "1.15.4"
 slug: espectacle
 description: 3D-mapped LED displays for ESP32 – looks, shows, schedules, firmware builds and a 3D web editor
 url: https://github.com/spinbot/espectacle
