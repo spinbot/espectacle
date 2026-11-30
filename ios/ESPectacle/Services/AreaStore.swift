@@ -20,15 +20,18 @@ enum AreaStore {
 
     /// 16 bytes per point: x, y, z as Float32, then r, g, b and one spare byte.
     static func encode(_ a: AreaPoints) -> Data {
-        var d = Data(capacity: 8 + a.count * 16)
-        var m = magic, n = UInt32(a.count)
-        withUnsafeBytes(of: &m) { d.append(contentsOf: $0) }
-        withUnsafeBytes(of: &n) { d.append(contentsOf: $0) }
-        for i in 0..<a.count {
-            var p = (a.positions[i].x, a.positions[i].y, a.positions[i].z)
-            withUnsafeBytes(of: &p) { d.append(contentsOf: $0) }
-            let c = a.colors[i]
-            d.append(contentsOf: [c.x, c.y, c.z, 0])
+        let n = min(a.positions.count, a.colors.count)
+        var d = Data(count: 8 + n * 16)          // zeroed, so the spare bytes are 0
+        d.withUnsafeMutableBytes { (raw: UnsafeMutableRawBufferPointer) in
+            raw.storeBytes(of: magic, toByteOffset: 0, as: UInt32.self)
+            raw.storeBytes(of: UInt32(n), toByteOffset: 4, as: UInt32.self)
+            for i in 0..<n {
+                let o = 8 + i * 16, p = a.positions[i], c = a.colors[i]
+                raw.storeBytes(of: p.x, toByteOffset: o, as: Float.self)
+                raw.storeBytes(of: p.y, toByteOffset: o + 4, as: Float.self)
+                raw.storeBytes(of: p.z, toByteOffset: o + 8, as: Float.self)
+                raw[o + 12] = c.x; raw[o + 13] = c.y; raw[o + 14] = c.z
+            }
         }
         return d
     }

@@ -26,11 +26,17 @@ final class YardScanEngine: NSObject, ObservableObject, ARSessionDelegate {
     @Published var message: String?
 
     let hasLiDAR = ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth)
-    static let maxPoints = 400_000
+    /// One point per 3 cm cube, so this covers roughly 1,800 m² of ground, walls and plants (32 MB saved).
+    static let maxPoints = 2_000_000
     let sceneView: ARSCNView
 
     private let yardRoot = SCNNode()
     private let pointsNode = SCNNode()
+    // The live preview in chunks: full chunks are built once, only the last (growing) one is rebuilt,
+    // so the preview stays smooth however big the scan gets.
+    private static let chunk = 100_000
+    private var chunkNodes: [SCNNode] = []
+    private let tailNode = SCNNode()
     private var plantNodes: [UUID: SCNNode] = [:]
     private var maps: [UUID: (map: PlantMap, color: UIColor)] = [:]
     private var worldToYardMain = matrix_identity_float4x4
@@ -55,6 +61,7 @@ final class YardScanEngine: NSObject, ObservableObject, ARSessionDelegate {
         super.init()
         sceneView.scene.rootNode.addChildNode(yardRoot)
         yardRoot.addChildNode(pointsNode)
+        pointsNode.addChildNode(tailNode)
         yardRoot.isHidden = true
     }
 
@@ -157,10 +164,30 @@ final class YardScanEngine: NSObject, ObservableObject, ARSessionDelegate {
     @MainActor
     private func refreshPoints() {
         guard frameReady, pointCount != shownCount else { return }
-        let (pos, col) = queue.sync { (self.positions, self.colors) }
-        shownCount = pos.count
-        pointsNode.geometry = pos.isEmpty ? nil
-            : PointCloudGeometry.make(area: AreaPoints(positions: pos, colors: col), pointSize: 2)
+        var done = chunkNodes.count * Self.chunk
+        // Only the points not in a finished chunk yet (all of them again if the scan was cleared).
+        let (pos, col, total) = queue.sync { () -> ([SIMD3<Float>], [SIMD3<UInt8>], Int) in
+            let n = min(self.positions.count, self.colors.count)
+            let from = n >= done ? done : 0
+            return (Array(self.positions[from..<n]), Array(self.colors[from..<n]), n)
+        }
+        if total < done {
+            chunkNodes.forEach { $0.removeFromParentNode() }
+            chunkNodes = []
+            done = 0
+        }
+        shownCount = total
+        var i = 0
+        while pos.count - i >= Self.chunk {
+            let part = AreaPoints(positions: Array(pos[i..<(i + Self.chunk)]), colors: Array(col[i..<(i + Self.chunk)]))
+            let node = SCNNode(geometry: PointCloudGeometry.make(area: part, pointSize: 2))
+            pointsNode.addChildNode(node)
+            chunkNodes.append(node)
+            i += Self.chunk
+        }
+        tailNode.geometry = i < pos.count
+            ? PointCloudGeometry.make(area: AreaPoints(positions: Array(pos[i...]), colors: Array(col[i...])), pointSize: 2)
+            : nil
     }
 
     // MARK: - Result
