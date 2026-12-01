@@ -113,7 +113,7 @@ class ScanEngine(
     private var placed = HashMap<Int, Vec3>()          // LEDs put on the line between green neighbours (world space)
     private val manual = HashMap<Int, Vec3>()           // positions set by dragging the marker (world space): good
     /** Where the white marker is while stepping (world space; dragged with [dragTo]). GL thread. */
-    var cursor: Vec3? = null; private set
+    var markerAt: Vec3? = null; private set
     private var baseMarks: List<Marker> = emptyList()   // every marker except the white one
     private var camPos: Vec3? = null                    // the camera, from the latest frame
     private var camFwd: Vec3? = null
@@ -155,7 +155,7 @@ class ScanEngine(
         alignment = null
         observations = MutableList(targets.size) { mutableListOf() }
         solved = emptyList()
-        placed = HashMap(); placedUndo.clear(); manual.clear(); stepLED = -1; cursor = null
+        placed = HashMap(); placedUndo.clear(); manual.clear(); stepLED = -1; markerAt = null
         pass = 0; viewer = null; step = Step.Idle; cancelled = false
         markers = emptyList(); baseMarks = emptyList(); markersVersion++
         publish { copy(passRunning = false, passCount = 0, resultsReady = false, errorMessage = null,
@@ -357,7 +357,7 @@ class ScanEngine(
 
     /** The markers, with the white one at the cursor while stepping. */
     private fun showCursor() {
-        val c = cursor
+        val c = markerAt
         markers = if (stepLED >= 0 && c != null) baseMarks + Marker(c, MARKER_SELECTED, stepLED) else baseMarks
         markersVersion++
     }
@@ -365,7 +365,7 @@ class ScanEngine(
     /** Moves the white marker (GL thread: called from the view's touch handling via queueEvent). */
     fun dragTo(p: Vec3) {
         if (stepLED < 0 || step != Step.Idle) return
-        cursor = p
+        markerAt = p
         showCursor()
     }
 
@@ -375,7 +375,7 @@ class ScanEngine(
      */
     fun commitCursor() = post {
         val i = stepLED
-        val c = cursor
+        val c = markerAt
         if (i < 0 || c == null || step != Step.Idle) return@post
         manual[i] = c
         placed.remove(i)
@@ -399,7 +399,7 @@ class ScanEngine(
         stepLED = led.coerceIn(0, targets.size - 1)
         // The white marker starts where the LED is thought to be, else 1.5 m in front of the camera.
         val cp = camPos; val cf = camFwd
-        cursor = worldOf(stepLED) ?: if (cp != null && cf != null) cp + cf * 1.5f else null
+        markerAt = worldOf(stepLED) ?: if (cp != null && cf != null) cp + cf * 1.5f else null
         val t = targets[stepLED]
         val before = stepHost
         stepHost = t.host

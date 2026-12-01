@@ -186,7 +186,7 @@ class ScanActivity : ComponentActivity(), GLSurfaceView.Renderer {
      */
     private fun dragCursor(dx: Float, dy: Float) {
         val e = engine ?: return
-        val c = e.cursor ?: return
+        val c = e.markerAt ?: return
         val v = FloatArray(4)
         Matrix.multiplyMV(v, 0, viewProj, 0, floatArrayOf(c.x, c.y, c.z, 1f), 0)
         if (v[3] <= 0f) return
@@ -229,7 +229,7 @@ class ScanActivity : ComponentActivity(), GLSurfaceView.Renderer {
                 best >= 0 && stepping -> {}                            // the white marker itself: drag it instead
                 stepping -> {
                     // Not near another marker: the white marker jumps there (same distance) and is taken.
-                    val c = e.cursor
+                    val c = e.markerAt
                     if (c != null) {
                         val w = FloatArray(4)
                         Matrix.multiplyMV(w, 0, viewProj, 0, floatArrayOf(c.x, c.y, c.z, 1f), 0)
