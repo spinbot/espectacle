@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.16.5
 
 - Countdown: write your own text with variables, e.g. `%d days until Christmas!` (`%d` days, `%D` "N days", `%h` `%m` `%s`, `%t` HH:MM:SS), plus a separate message for when it gets there. Needs the updated controller firmware.
 - Panel props: separate column and row spacing.
