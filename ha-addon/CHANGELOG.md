@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Text is centred vertically on its letters (it used to sit high, leaving more space below). Needs the updated controller firmware.
+- Text effects and messages can use a thin font (Font: Bold / Thin) as well as the bold one. Needs the updated controller firmware.
+- Scrolling text (Marquee, Countdown, messages) is anti-aliased, so it glides instead of jumping an LED at a time. Needs the updated controller firmware.
+
 ## 1.16.6
 
 - Fix: a custom countdown showed a "?" and then the "When it gets there" text straight away.

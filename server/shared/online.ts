@@ -68,6 +68,25 @@ export function splitCountdownText(text?: string | null): { during: string; afte
   return nl >= 0 ? { during: t.slice(0, nl), after: t.slice(nl + 1) } : t.includes('%') ? { during: t, after: '' } : { during: '', after: t };
 }
 
+/**
+ * Text effects' font: 0 bold (the default), 1 thin. Stored as a leading \u0001 on the text (the controllers
+ * read it the same way; older firmware draws it as a "?").
+ */
+export const THIN_MARK = '\u0001';
+export function textFont(text?: string | null): { font: number; body: string } {
+  const t = text ?? '';
+  return t.startsWith(THIN_MARK) ? { font: 1, body: t.slice(1) } : { font: 0, body: t };
+}
+export const withFont = (font: number, body: string) => (font === 1 ? THIN_MARK + body : body);
+
+/** A text effect's text as the editors show it: its font and (countdown) its two parts. */
+export function textParts(text: string | null | undefined, countdown: boolean): { font: number; during: string; after: string } {
+  const { font, body } = textFont(text);
+  return { font, ...(countdown ? splitCountdownText(body) : { during: '', after: body }) };
+}
+export const textFromParts = (font: number, during: string, after: string, countdown: boolean) =>
+  withFont(font, countdown ? joinCountdownText(during, after) : after);
+
 /** The two parts back as one text (an empty while-counting part keeps the old single-message form). */
 export const joinCountdownText = (during: string, after: string) => (during ? `${during}\n${after}` : after);
 
@@ -75,23 +94,29 @@ export const joinCountdownText = (during: string, after: string) => (during ? `$
 const FONT: { w: number[]; c: number[] } = {"w":[4,3,4,6,6,6,6,4,4,4,5,6,4,6,3,5,6,7,6,6,7,6,6,6,6,6,3,4,5,5,5,6,7,7,6,6,6,6,6,6,7,5,6,7,6,6,7,6,6,6,7,6,6,7,7,7,7,7,6,4,5,4,6,7,4,7,6,6,7,6,6,7,6,7,5,7,7,6,6,6,6,7,7,7,7,7,6,7,7,7,6,5,2,5,6],"c":[0,0,0,0,188,188,0,28,0,28,0,72,510,72,510,72,0,204,222,411,250,118,0,78,42,254,168,228,0,232,188,244,228,160,0,8,6,2,0,120,252,258,0,258,252,120,0,20,12,14,20,0,16,16,124,16,16,0,512,384,128,0,16,16,16,16,16,0,128,128,0,384,96,24,6,0,124,254,130,254,124,0,132,132,254,254,128,128,0,196,230,178,222,204,0,68,214,146,254,108,0,48,56,36,254,254,32,0,222,158,138,250,114,0,124,254,146,246,100,0,6,198,242,62,14,0,108,254,146,254,108,0,76,222,146,254,124,0,144,144,0,512,400,144,0,16,56,108,68,0,40,40,40,40,0,68,108,56,16,0,8,164,180,28,8,0,252,390,306,330,124,64,0,228,252,44,252,224,128,0,252,252,148,252,104,0,120,252,132,204,76,0,252,252,132,252,120,0,252,252,148,212,196,0,252,252,148,20,4,0,120,252,164,236,232,0,252,252,16,252,252,132,0,132,252,252,132,0,224,132,252,124,4,0,252,252,176,108,196,128,0,252,252,132,192,192,0,252,56,224,56,252,0,252,252,24,100,252,4,0,120,252,132,252,120,0,252,252,164,60,24,0,120,252,132,508,376,0,252,252,164,124,216,128,0,216,156,180,244,108,0,132,252,252,132,12,0,124,252,128,252,124,4,0,12,124,224,124,12,4,0,60,224,124,224,60,4,0,132,204,120,120,204,132,0,12,156,240,240,156,12,0,204,236,180,220,204,0,510,510,258,0,6,24,96,384,0,258,510,510,0,8,12,6,12,8,0,512,512,512,512,512,512,0,2,6,8,0,208,248,168,248,240,128,0,254,254,136,248,112,0,112,248,136,216,80,0,112,248,138,254,254,128,0,112,248,168,184,176,0,136,252,254,138,138,0,624,760,648,1008,504,8,0,254,254,8,248,240,0,136,136,250,250,128,128,0,520,520,1018,506,0,254,254,112,216,136,128,0,130,130,254,254,128,128,0,248,24,248,24,240,0,248,240,8,248,240,0,112,248,136,248,112,0,1016,1016,648,248,112,0,112,248,648,1008,1016,520,0,136,248,240,152,8,24,0,144,184,184,232,232,64,0,8,126,254,136,200,64,0,120,248,128,248,248,128,0,24,120,224,120,24,0,56,224,120,224,120,8,0,136,216,120,240,216,136,0,568,1016,384,248,56,8,0,216,232,184,216,200,0,16,252,494,258,0,508,0,258,494,252,16,0,16,8,24,16,8,0]};
 const FONT_START: number[] = [];
 { let n = 0; for (const w of FONT.w) { FONT_START.push(n); n += w; } }
-const BASE_TOP = 1, BASE_ROWS = 8;   // capitals, digits and most of the descenders: fitted to the LEDs
+// The thin font (font 1): the classic 5x7 LCD font (luma.core's LCD_FONT, MIT), on the same baseline.
+const FONT_THIN: { w: number[]; c: number[] } = {"w":[3,2,4,6,6,6,6,3,4,4,6,6,3,6,3,6,6,4,6,6,6,6,6,6,6,6,3,3,5,6,5,6,6,6,6,6,6,6,6,6,6,4,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,4,6,4,6,6,4,6,6,6,6,6,6,6,6,4,5,5,4,6,6,6,6,6,6,6,6,6,6,6,6,6,6,4,2,4,6],"c":[0,0,0,0,190,0,6,0,6,0,40,254,40,254,40,0,72,84,254,84,36,0,70,38,16,200,196,0,108,146,170,68,160,0,10,6,0,56,68,130,0,130,68,56,0,40,16,124,16,40,0,16,16,124,16,16,0,160,96,0,16,16,16,16,16,0,192,192,0,64,32,16,8,4,0,124,162,146,138,124,0,132,254,128,0,132,194,162,146,140,0,66,130,138,150,98,0,48,40,36,254,32,0,78,138,138,138,114,0,120,148,146,146,96,0,2,226,18,10,6,0,108,146,146,146,108,0,12,146,146,82,60,0,108,108,0,172,108,0,16,40,68,130,0,40,40,40,40,40,0,130,68,40,16,0,4,2,162,18,12,0,100,146,242,130,124,0,252,34,34,34,252,0,254,146,146,146,108,0,124,130,130,130,68,0,254,130,130,68,56,0,254,146,146,146,130,0,254,18,18,18,2,0,124,130,146,146,244,0,254,16,16,16,254,0,130,254,130,0,64,128,130,126,2,0,254,16,40,68,130,0,254,128,128,128,128,0,254,4,24,4,254,0,254,8,16,32,254,0,124,130,130,130,124,0,254,18,18,18,12,0,124,130,162,66,188,0,254,18,50,82,140,0,140,146,146,146,98,0,2,2,254,2,2,0,126,128,128,128,126,0,62,64,128,64,62,0,126,128,112,128,126,0,198,40,16,40,198,0,14,16,224,16,14,0,194,162,146,138,134,0,254,130,130,0,4,8,16,32,64,0,130,130,254,0,8,4,2,4,8,0,128,128,128,128,128,0,2,4,8,0,64,168,168,168,240,0,254,144,136,136,112,0,112,136,136,136,64,0,112,136,136,144,254,0,112,168,168,168,48,0,16,252,18,2,4,0,24,164,164,164,124,0,254,16,8,8,240,0,136,250,128,0,64,128,136,122,0,254,32,80,136,0,130,254,128,0,248,8,48,8,240,0,248,16,8,8,240,0,112,136,136,136,112,0,248,40,40,40,16,0,16,40,40,48,248,0,248,16,8,8,16,0,144,168,168,168,64,0,8,126,136,128,64,0,120,128,128,64,248,0,56,64,128,64,56,0,120,128,96,128,120,0,136,80,32,80,136,0,24,160,160,160,120,0,136,200,168,152,136,0,16,108,130,0,254,0,130,108,16,0,32,16,16,32,16]};
+const FONT_THIN_START: number[] = [];
+{ let n = 0; for (const w of FONT_THIN.w) { FONT_THIN_START.push(n); n += w; } }
+const BASE_ROWS = 8;   // rows 0..7: capitals, digits and the baseline; their height is fitted to the LEDs
 
 const textCache = new Map<string, Uint16Array>();
 /** The text as font columns, with a gap so it can loop. */
-function textColumns(text: string): Uint16Array {
-  let cols = textCache.get(text);
+function textColumns(text: string, font = 0): Uint16Array {
+  const key = font + text;
+  let cols = textCache.get(key);
   if (cols) return cols;
+  const f = font ? FONT_THIN : FONT, start = font ? FONT_THIN_START : FONT_START;
   const out: number[] = [];
   for (const ch of text) {
     const code = ch.charCodeAt(0);
     const i = code >= 32 && code <= 126 ? code - 32 : '?'.charCodeAt(0) - 32;
-    for (let k = 0; k < FONT.w[i]; k++) out.push(FONT.c[FONT_START[i] + k]);
+    for (let k = 0; k < f.w[i]; k++) out.push(f.c[start[i] + k]);
   }
   for (let k = 0; k < 8; k++) out.push(0);
   cols = Uint16Array.from(out);
   if (textCache.size > 50) textCache.clear();
-  textCache.set(text, cols);
+  textCache.set(key, cols);
   return cols;
 }
 
@@ -123,12 +148,19 @@ export function renderOnline(p: OnlineParams, ms: number, pts: ArrayLike<number>
   const put = (i: number, c: number) => { out[i * 3] = (c >> 16) & 255; out[i * 3 + 1] = (c >> 8) & 255; out[i * 3 + 2] = c & 255; };
 
   if (p.fx === FX_MARQUEE || p.fx === FX_COUNTDOWN) {
-    let text = p.text?.length ? p.text : 'Merry Christmas';
+    const { font, body } = textFont(p.text);
+    let text = body.length ? body : 'Merry Christmas';
     if (p.fx === FX_COUNTDOWN) {
       const now = p.now ?? Date.now();
-      text = countdownText(p.target ?? nextChristmas(now, p.timeZone ?? 'UTC'), now, p.text);
+      text = countdownText(p.target ?? nextChristmas(now, p.timeZone ?? 'UTC'), now, body);
     }
-    const cols = textColumns(text);
+    const cols = textColumns(text, font);
+    // Centred on the ink from the top of the tallest letter to the baseline (row 7), as the firmware does.
+    let ink = 0;
+    for (const c of cols) ink |= c;
+    let top = 2;
+    if (ink & 0xff) { top = 0; while (!((ink >> top) & 1)) top++; }
+    const mid = (top + 7) / 2;
     // One font pixel per LED row when the text fills the picture's height (exact on a panel). A single
     // row of LEDs (a line) gets text about a sixth of its width tall.
     let h = bmax - bmin;
@@ -141,7 +173,7 @@ export function renderOnline(p: OnlineParams, ms: number, pts: ArrayLike<number>
     const still = p.fx === FX_COUNTDOWN && textW * size <= (amax - amin) + size;
     const amid = (amin + amax) / 2;
     for (let i = 0; i < n; i++) {
-      const fr = Math.round(BASE_TOP + (BASE_ROWS - 1) / 2 - (pts[i * 2 + 1] - bmid) / size);
+      const fr = Math.round(mid - (pts[i * 2 + 1] - bmid) / size);
       if (fr < 0 || fr > 9) continue;
       let fc: number;
       if (still) {

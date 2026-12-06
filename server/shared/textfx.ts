@@ -72,12 +72,14 @@ export function pictureBox(layout: Layout, zones: Iterable<number> | null, dir: 
 /**
  * Text as the controllers draw it: printable ASCII (anything else becomes "?", one per character), at most
  * TEXT_MAX characters. One line break is kept, for a countdown's "<while counting>\n<when it gets there>"
- * (each part up to TEXT_MAX characters; the controller only ever draws one of them).
+ * (each part up to TEXT_MAX characters; the controller only ever draws one of them), and a leading \u0001
+ * (the thin font).
  */
 export function controllerText(s: string | null | undefined): string {
   let out = '', n = 0, broke = false;
   for (const ch of s ?? '') {
     const c = ch.codePointAt(0)!;
+    if (c === 1 && !out) { out = '\u0001'; continue; }      // the thin font's mark (see textFont)
     if (c === 10 && !broke) { out += '\n'; n = 0; broke = true; continue; }
     if (n >= TEXT_MAX) continue;
     out += c >= 32 && c <= 126 ? ch : '?';

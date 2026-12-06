@@ -133,12 +133,15 @@ static inline uint32_t heatColor(uint8_t heat) {
 // scrolling marquee isn't rebuilt every frame; a countdown's text changes once a second.
 #define TEXT_COLS  (TEXT_MAX * 7 + 8)     // the widest letter is 7 columns
 #define TEXT_SLOTS 6
-struct TextSlot { uint32_t hash, used; uint16_t n, textW; uint16_t cols[TEXT_COLS]; };
+struct TextSlot { uint32_t hash, used; uint16_t n, textW; uint8_t mid2; uint16_t cols[TEXT_COLS]; };   // mid2: see below
 static TextSlot slots[TEXT_SLOTS];
 static uint32_t slotClock = 0;
 
-static int8_t textSlotFor(const char *s) {
-  uint32_t h = 2166136261U;
+// A text that starts with \x01 is drawn in the thin font (font 1); the marker itself isn't drawn.
+static int8_t textSlotFor(const char *s, uint8_t font) {
+  const uint8_t *fw = font ? FONT2_W : FONT_W;
+  const uint16_t *fs = font ? FONT2_S : FONT_S, *fcol = font ? FONT2_C : FONT_C;
+  uint32_t h = 2166136261U ^ font;
   for (const uint8_t *p = (const uint8_t *)s; *p; p++) h = (h ^ *p) * 16777619U;
   h |= 1;                                   // 0 marks an empty slot
   slotClock++;
@@ -160,10 +163,17 @@ static int8_t textSlotFor(const char *s) {
       cp = '?';
     }
     int gi = (cp >= FONT_FIRST && cp < FONT_FIRST + FONT_COUNT) ? (int)cp - FONT_FIRST : '?' - FONT_FIRST;
-    for (int k = 0; k < FONT_W[gi] && n < TEXT_COLS - 8; k++) t.cols[n++] = FONT_C[FONT_S[gi] + k];
+    for (int k = 0; k < fw[gi] && n < TEXT_COLS - 8; k++) t.cols[n++] = fcol[fs[gi] + k];
     chars++;
   }
   t.textW = n ? n - 1 : 0;                  // without the last letter's trailing blank column
+  // Centred on its ink from the top of its tallest letter down to the baseline (row 7; descenders hang
+  // below), as twice the middle row: 9 for capitals in the bold font.
+  uint16_t ink = 0;
+  for (uint16_t k = 0; k < n; k++) ink |= t.cols[k];
+  uint8_t top = 2;
+  if (ink & 0xFF) { top = 0; while (!((ink >> top) & 1)) top++; }
+  t.mid2 = (uint8_t)(top + 7);
   for (int k = 0; k < 8; k++) t.cols[n++] = 0;
   t.n = n;
   t.hash = h;
@@ -288,6 +298,27 @@ void fxTextBox(const FxCtx &c, TextFit &f, int32_t a0, int32_t a1, int32_t b0, i
   f.ok = 1;
 }
 
+// Level for a share of a lit LED's light (0..255): the controllers apply gamma 2.2, so half the light is
+// level 186, not 128. round(255 * (i / 255) ^ (1 / 2.2)).
+static const uint8_t AA_LEVEL[256] = {
+  0, 21, 28, 34, 39, 43, 46, 50, 53, 56, 59, 61, 64, 66, 68, 70,
+  72, 74, 76, 78, 80, 82, 84, 85, 87, 89, 90, 92, 93, 95, 96, 98,
+  99, 101, 102, 103, 105, 106, 107, 109, 110, 111, 112, 114, 115, 116, 117, 118,
+  119, 120, 122, 123, 124, 125, 126, 127, 128, 129, 130, 131, 132, 133, 134, 135,
+  136, 137, 138, 139, 140, 141, 142, 143, 144, 144, 145, 146, 147, 148, 149, 150,
+  151, 151, 152, 153, 154, 155, 156, 156, 157, 158, 159, 160, 160, 161, 162, 163,
+  164, 164, 165, 166, 167, 167, 168, 169, 170, 170, 171, 172, 173, 173, 174, 175,
+  175, 176, 177, 178, 178, 179, 180, 180, 181, 182, 182, 183, 184, 184, 185, 186,
+  186, 187, 188, 188, 189, 190, 190, 191, 192, 192, 193, 194, 194, 195, 195, 196,
+  197, 197, 198, 199, 199, 200, 200, 201, 202, 202, 203, 203, 204, 205, 205, 206,
+  206, 207, 207, 208, 209, 209, 210, 210, 211, 212, 212, 213, 213, 214, 214, 215,
+  215, 216, 217, 217, 218, 218, 219, 219, 220, 220, 221, 221, 222, 223, 223, 224,
+  224, 225, 225, 226, 226, 227, 227, 228, 228, 229, 229, 230, 230, 231, 231, 232,
+  232, 233, 233, 234, 234, 235, 235, 236, 236, 237, 237, 238, 238, 239, 239, 240,
+  240, 241, 241, 242, 242, 243, 243, 244, 244, 245, 245, 246, 246, 247, 247, 248,
+  248, 249, 249, 249, 250, 250, 251, 251, 252, 252, 253, 253, 254, 254, 255, 255
+};
+
 uint32_t fxTextPixel(const FxCtx &c, const TextFit &f, const Geo &g, bool &lit) {
   lit = false;
   if (!f.ok || c.textSlot < 0 || g.zone == OTHER_ZONE) return 0;
@@ -295,7 +326,7 @@ uint32_t fxTextPixel(const FxCtx &c, const TextFit &f, const Geo &g, bool &lit) 
   int32_t a, b;
   fxPictureXY(c, g, a, b);
   int32_t d = clampAbs(2 * b - f.bmid2, 60000);              // (keeps the products inside 32 bits)
-  int32_t fr = floorDiv(1152 - d * 32768 / f.size8 + 128, 256);   // font row: 4.5 - (b - middle) / size, rounded
+  int32_t fr = floorDiv((int32_t)t.mid2 * 128 - d * 32768 / f.size8 + 128, 256);   // font row: mid - (b - middle) / size, rounded
   if (fr < 0 || fr > 9) return 0;
   int32_t fc;
   if (f.still) {
@@ -303,9 +334,20 @@ uint32_t fxTextPixel(const FxCtx &c, const TextFit &f, const Geo &g, bool &lit) 
     fc = floorDiv(e * 32768 / f.size8 + (int32_t)t.textW * 128 + 128, 256);
     if (fc < 0 || fc >= t.textW) return 0;
   } else {
+    // Scrolling: blend the two font columns either side of the LED by how far it is between them, so the
+    // letters glide rather than jump a whole LED at a time. The blend is in light (see AA_LEVEL).
     int32_t e = clampAbs(a - f.a0, 60000);
-    fc = floorDiv((e * 32768 / f.size8) * 2 + 128 + (int32_t)c.scroll8, 256) % t.n;
+    int32_t x = (e * 32768 / f.size8) * 2 + (int32_t)c.scroll8;   // where the LED is, in font columns x256
+    int32_t frac = x & 255;
+    fc = floorDiv(x, 256) % t.n;
     if (fc < 0) fc += t.n;
+    int32_t fc2 = fc + 1 < t.n ? fc + 1 : 0;
+    uint32_t w = (((t.cols[fc] >> fr) & 1) ? 256 - frac : 0) + (((t.cols[fc2] >> fr) & 1) ? frac : 0);
+    if (!w) return 0;
+    if (frac >= 128) fc = fc2;                 // the colour of the nearer column
+    lit = true;
+    uint32_t col = c.palIdx == 0 ? c.c1 : palColor(c.pal, (uint8_t)(fc * 5 + c.colorMs));
+    return w >= 256 ? col : dim(col, AA_LEVEL[w]);
   }
   if (!((t.cols[fc] >> fr) & 1)) return 0;
   lit = true;
@@ -389,9 +431,11 @@ void fxPrepare(FxCtx &c, const FxParams &p, uint64_t ms) {
   if (fxIsText(p.fx) && p.tx && p.tx->text) {
     char buf[TEXT_MAX * 4 + 1];
     const char *s = p.tx->text;
+    uint8_t font = 0;
+    if (*s == 1) { font = 1; s++; }          // the thin font
     if (p.fx == FX_COUNTDOWN) { countdownText(buf, sizeof(buf), p.tx->target, p.tx->wallMs, s); s = buf; }
     else if (!*s) s = "Merry Christmas";
-    c.textSlot = textSlotFor(s);
+    c.textSlot = textSlotFor(s, font);
     c.palIdx = p.pal;
     const TextSlot &t = slots[c.textSlot];
     c.scroll8 = (uint32_t)(((ms * (uint64_t)p.rate * 24U) >> 16) % ((uint64_t)t.n * 256U));

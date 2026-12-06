@@ -5,7 +5,7 @@ import { showsOf } from '../../shared/show.js';
 interface ServerSettings {
   timeZone: string;
   mqtt: { enabled: boolean; host: string; port: number; username: string; password: string; prefix: string; passwordSet?: boolean };
-  messages: { plants: string[]; seconds: number; color: number; scale: number };
+  messages: { plants: string[]; seconds: number; color: number; scale: number; font?: number };
   build: { wifiSsid: string; wifiPassword: string; serverUrl: string; wifiPasswordSet?: boolean };
   music: { enabled: boolean; haUrl: string; token: string; entity: string; volume: number; delayMs: number; tokenSet?: boolean };
   mqttStatus?: string;
@@ -100,6 +100,7 @@ export async function renderSettings(box: HTMLElement, data: () => AppData) {
       <label class="field">Show for (seconds) <input data-m="seconds" type="number" min="1" max="3600" value="${s.messages.seconds}"></label>
       <label class="field">Colour <input data-m="color" type="color" value="${hex(s.messages.color)}"></label>
       <label class="field">Text size <input data-m="scale" type="range" min="0" max="255" value="${s.messages.scale}"></label>
+      <label class="field">Font <select data-m="font"><option value="0">Bold</option><option value="1"${s.messages.font === 1 ? ' selected' : ''}>Thin</option></select></label>
     </div>
     <div class="row"><input data-test placeholder="Test message" value="Hello from ESPectacle"><button data-send>Send</button><button data-clear class="secondary">Clear</button></div>
 
@@ -218,7 +219,7 @@ export async function renderSettings(box: HTMLElement, data: () => AppData) {
     const plants = [...box.querySelectorAll<HTMLInputElement>('[data-plant]')].filter(x => x.checked).map(x => x.dataset.plant!);
     const m = (k: string) => q<HTMLInputElement>(`[data-m="${k}"]`);
     await api('/api/settings', { method: 'PUT', body: JSON.stringify({ timeZone: zone, messages: {
-      plants, seconds: Math.max(1, Number(m('seconds').value) || 30), color: parseInt(m('color').value.slice(1), 16), scale: Number(m('scale').value) } }) })
+      plants, seconds: Math.max(1, Number(m('seconds').value) || 30), color: parseInt(m('color').value.slice(1), 16), scale: Number(m('scale').value), font: Number(m('font').value) } }) })
       .catch(() => {});
   };
   box.querySelectorAll<HTMLInputElement>('[data-plant], [data-m]').forEach(el => el.onchange = saveMessages);

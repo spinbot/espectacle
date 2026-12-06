@@ -88,14 +88,23 @@ struct OnlineEffectSection: View {
             if effect.usesTarget {
                 // A countdown's text is "<while counting>\n<when it gets there>" (see countdownText in the firmware).
                 TextField(String("While counting: 24 DAYS, or e.g. %d days until Christmas!"),
-                          text: Binding(get: { Self.countdownParts(text).during },
-                                        set: { text = Self.joinCountdown($0, Self.countdownParts(text).after) }))
+                          text: Binding(get: { Self.parts(text).during },
+                                        set: { let p = Self.parts(text); text = Self.compose(p.font, $0, p.after, countdown: true) }))
                 TextField("When it gets there: MERRY CHRISTMAS",
-                          text: Binding(get: { Self.countdownParts(text).after },
-                                        set: { text = Self.joinCountdown(Self.countdownParts(text).during, $0) }))
+                          text: Binding(get: { Self.parts(text).after },
+                                        set: { let p = Self.parts(text); text = Self.compose(p.font, p.during, $0, countdown: true) }))
             } else if effect.usesText {
                 TextField("Merry Christmas",
-                          text: Binding(get: { text ?? "" }, set: { text = $0.isEmpty ? nil : $0 }))
+                          text: Binding(get: { Self.parts(text, countdown: false).after },
+                                        set: { text = Self.compose(Self.parts(text).font, "", $0, countdown: false) }))
+            }
+            if effect.usesText {
+                Picker("Font", selection: Binding(get: { Self.parts(text).font },
+                                                  set: { let p = Self.parts(text, countdown: effect.usesTarget)
+                                                         text = Self.compose($0, p.during, p.after, countdown: effect.usesTarget) })) {
+                    Text("Bold").tag(0)
+                    Text("Thin").tag(1)
+                }
             }
             if effect.usesMedia {
                 Picker("Video", selection: Binding(get: { media ?? "" }, set: { media = $0.isEmpty ? nil : $0 })) {
@@ -124,16 +133,21 @@ struct OnlineEffectSection: View {
         }
     }
 
-    /// A countdown's text as its two parts. Mirrors splitCountdownText() in server/shared/online.ts.
-    static func countdownParts(_ text: String?) -> (during: String, after: String) {
-        let t = text ?? ""
-        if let nl = t.firstIndex(of: "\n") { return (String(t[..<nl]), String(t[t.index(after: nl)...])) }
-        return t.contains("%") ? (t, "") : ("", t)
+    /// A text effect's text as its font (0 bold, 1 thin: a leading \u{1}) and, for a countdown, its two parts.
+    /// Mirrors textParts() in server/shared/online.ts.
+    static func parts(_ text: String?, countdown: Bool = true) -> (font: Int, during: String, after: String) {
+        var t = text ?? ""
+        var font = 0
+        if t.hasPrefix("\u{1}") { font = 1; t.removeFirst() }
+        if !countdown { return (font, "", t) }
+        if let nl = t.firstIndex(of: "\n") { return (font, String(t[..<nl]), String(t[t.index(after: nl)...])) }
+        return t.contains("%") ? (font, t, "") : (font, "", t)
     }
 
-    /// The two parts back as one text (nil when both are empty).
-    static func joinCountdown(_ during: String, _ after: String) -> String? {
-        let t = during.isEmpty ? after : during + "\n" + after
+    /// The parts back as one text (nil when it would be empty and bold).
+    static func compose(_ font: Int, _ during: String, _ after: String, countdown: Bool) -> String? {
+        let t = countdown && !during.isEmpty ? during + "\n" + after : after
+        if font == 1 { return "\u{1}" + t }
         return t.isEmpty ? nil : t
     }
 }

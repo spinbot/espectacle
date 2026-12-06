@@ -11,7 +11,7 @@ import { LedEditor } from './ledit.js';
 import { PropMover } from './move.js';
 import { OnlineFrame, lookSource } from '../../shared/onlineframe.js';
 import { controllerText, countdownTargetSec, isTextFx, pictureBox } from '../../shared/textfx.js';
-import { joinCountdownText, splitCountdownText } from '../../shared/online.js';
+import { textFromParts, textParts } from '../../shared/online.js';
 let countdownLook = false;   // the look's effect is Countdown: its text is two boxes
 import { mediaPicker, previewFrames } from './mediapicker.js';
 import { renderSchedules, pollScheduleStatus } from './schedule.js';
@@ -296,15 +296,13 @@ function buildLookControls() {
   }
   $<HTMLInputElement>('look-target').onchange = ev => { look.target = fromLocalInput((ev.target as HTMLInputElement).value); lookChanged(true); };
   $('look-xmas').onclick = () => { look.target = null; lookChanged(); };
-  $<HTMLInputElement>('look-text').oninput = ev => {
-    const v = (ev.target as HTMLInputElement).value;
-    look.text = countdownLook ? joinCountdownText($<HTMLInputElement>('look-during').value, v) : v;
+  const lookTextIn = () => {
+    look.text = textFromParts(Number($<HTMLSelectElement>('look-font').value), $<HTMLInputElement>('look-during').value,
+      $<HTMLInputElement>('look-text').value, countdownLook);
     lookChanged(true);
   };
-  $<HTMLInputElement>('look-during').oninput = ev => {
-    look.text = joinCountdownText((ev.target as HTMLInputElement).value, $<HTMLInputElement>('look-text').value);
-    lookChanged(true);
-  };
+  $<HTMLInputElement>('look-text').oninput = $<HTMLInputElement>('look-during').oninput = lookTextIn;
+  $<HTMLSelectElement>('look-font').onchange = lookTextIn;
   $<HTMLInputElement>('live').onchange = () => { if ($<HTMLInputElement>('live').checked) sendLive(); };
   $('load-look').onclick = () => { look = { ...data.state }; syncLookControls(); };
 }
@@ -360,7 +358,9 @@ function syncLookControls(keepDirPicker = false) {
   if (document.activeElement !== $('look-target')) $<HTMLInputElement>('look-target').value = look.target ? toLocalInput(look.target) : '';
   countdownLook = !!e.usesTarget;
   $('during-row').hidden = $('during-hint').hidden = !e.usesTarget;
-  const parts = e.usesTarget ? splitCountdownText(look.text) : { during: '', after: look.text ?? '' };
+  $('font-row').hidden = !e.usesText;
+  const parts = textParts(look.text, !!e.usesTarget);
+  $<HTMLSelectElement>('look-font').value = String(parts.font);
   if ($<HTMLInputElement>('look-text').value !== parts.after) $<HTMLInputElement>('look-text').value = parts.after;
   if ($<HTMLInputElement>('look-during').value !== parts.during) $<HTMLInputElement>('look-during').value = parts.during;
   $('online-note').hidden = !e.online;

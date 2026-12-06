@@ -11,7 +11,7 @@ import { toLocalInput, fromLocalInput } from './dates.js';
 import { EFFECTS, ALL_EFFECTS, PALETTES, fxInfo } from '../../shared/catalog.js';
 import { zoneOfPlantAt, type Layout } from '../../shared/layout.js';
 import { isTextFx, segmentTexts, type SegmentText } from '../../shared/textfx.js';
-import { joinCountdownText, splitCountdownText } from '../../shared/online.js';
+import { textFromParts, textParts } from '../../shared/online.js';
 import type { AppData } from '../../shared/project.js';
 
 export interface EditorHost {
@@ -291,6 +291,7 @@ export class ShowEditor {
     const e = fxInfo(c.fx) ?? EFFECTS[0];
     const bpm = this.show.bpm;
     const custom = e.usesPalette && c.pal === 0;
+    const tp = textParts(c.text, !!e.usesTarget);
     box.innerHTML = `
       <h2>Effect</h2><div class="effect-grid">${ALL_EFFECTS.map(x => `<button data-fx="${x.id}" class="${x.id === c.fx ? 'active' : ''}${x.online ? ' online' : ''}" title="${x.online ? 'Online: drawn by the server' : ''}">${x.name}</button>`).join('')}</div>
       ${e.usesPalette ? `<h2>Palette</h2><div class="palettes">${PALETTES.map(p => {
@@ -303,9 +304,10 @@ export class ShowEditor {
       </div>
       <label class="slider">Brightness <input id="c-bri" type="range" min="0" max="255" value="${c.bri}"></label>
       ${e.scaleLabel ? `<label class="slider">${e.scaleLabel} <input id="c-scl" type="range" min="0" max="255" value="${c.scl}"></label>` : ''}
-      ${e.usesTarget ? `<label class="field">While counting <input id="c-during" maxlength="64" value="${esc(splitCountdownText(c.text).during)}" placeholder="24 DAYS - or e.g. %d days until Christmas!"></label>
+      ${e.usesTarget ? `<label class="field">While counting <input id="c-during" maxlength="64" value="${esc(tp.during)}" placeholder="24 DAYS - or e.g. %d days until Christmas!"></label>
         <p class="hint">%d days · %D “24 days” (the clock on the last day) · %h, %m, %s hours, minutes, seconds · %t 05:12:09</p>` : ''}
-      ${e.usesText ? `<label class="field">${e.usesTarget ? 'When it gets there, show' : 'Text'} <input id="c-text" maxlength="64" value="${esc(e.usesTarget ? splitCountdownText(c.text).after : c.text ?? '')}" placeholder="${e.usesTarget ? 'MERRY CHRISTMAS' : 'Merry Christmas'}"></label>` : ''}
+      ${e.usesText ? `<label class="field">${e.usesTarget ? 'When it gets there, show' : 'Text'} <input id="c-text" maxlength="64" value="${esc(tp.after)}" placeholder="${e.usesTarget ? 'MERRY CHRISTMAS' : 'Merry Christmas'}"></label>
+        <label class="field">Font <select id="c-font"><option value="0"${tp.font ? '' : ' selected'}>Bold</option><option value="1"${tp.font ? ' selected' : ''}>Thin</option></select></label>` : ''}
       ${e.usesTarget ? `<label class="field">Count down to <input id="c-target" type="datetime-local" value="${c.target ? toLocalInput(c.target) : ''}"></label><p class="hint">Empty: Christmas Day.</p>` : ''}
       ${e.usesMedia ? '<div id="c-media"></div>' : ''}
       ${e.online ? '<p class="hint">Online effect: drawn by the server and streamed to the lights, so the server must be running.</p>' : ''}
@@ -352,8 +354,11 @@ export class ShowEditor {
     if (beats) beats.onchange = () => edit(() => { c.beats = beats.value === 'free' ? null : Number(beats.value); }, true);
     const textIn = box.querySelector<HTMLInputElement>('#c-text');
     const duringIn = box.querySelector<HTMLInputElement>('#c-during');
-    if (textIn) textIn.oninput = () => edit(() => { c.text = duringIn ? joinCountdownText(duringIn.value, textIn.value) : textIn.value; });
-    if (duringIn) duringIn.oninput = () => edit(() => { c.text = joinCountdownText(duringIn.value, textIn?.value ?? ''); });
+    const fontIn = box.querySelector<HTMLSelectElement>('#c-font');
+    const textChanged = () => edit(() => { c.text = textFromParts(Number(fontIn?.value ?? 0), duringIn?.value ?? '', textIn?.value ?? '', !!duringIn); });
+    if (textIn) textIn.oninput = textChanged;
+    if (duringIn) duringIn.oninput = textChanged;
+    if (fontIn) fontIn.onchange = textChanged;
     const targetIn = box.querySelector<HTMLInputElement>('#c-target');
     if (targetIn) targetIn.onchange = () => edit(() => { c.target = fromLocalInput(targetIn.value); });
     const mediaBox = box.querySelector<HTMLElement>('#c-media');

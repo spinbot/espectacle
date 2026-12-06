@@ -3,6 +3,7 @@
 import type { LightState } from '../shared/project.js';
 import { ALL_EFFECTS, PALETTES, fxInfo } from '../shared/catalog.js';
 import { showsOf } from '../shared/show.js';
+import { textFont, withFont } from '../shared/online.js';
 import type { Storage } from './storage.js';
 import type { Controllers } from './controllers.js';
 import type { Scheduler } from './scheduler.js';
@@ -50,12 +51,12 @@ export class Actions {
       bri: s.bri,
       effect: fxInfo(s.fx)?.name ?? String(s.fx),
       rgb: [(s.c1 >> 16) & 255, (s.c1 >> 8) & 255, s.c1 & 255] as [number, number, number],
-      text: s.text ?? null,
+      text: s.text == null ? null : textFont(s.text).body,
       show: playing,
       showManual: !!st.manual,
       schedule: st.active?.name ?? null,
       schedules: st.enabled,
-      message: this.streamer.message?.text ?? null,
+      message: this.streamer.message ? textFont(this.streamer.message.text).body : null,
       shows: showsOf(d).map(x => x.name),
       props: this.propLooks.props().map(p => {
         const e = this.propLooks.effective(p.id, s);
@@ -133,7 +134,7 @@ export class Actions {
     }
     if (u.spd !== undefined) s.spd = clamp(Math.round(u.spd), 0, 255);
     if (u.scl !== undefined) s.scl = clamp(Math.round(u.scl), 0, 255);
-    if (u.text !== undefined) s.text = u.text;
+    if (u.text !== undefined) s.text = u.text == null ? u.text : withFont(textFont(s.text).font, u.text);   // keeps the font
     if (u.media !== undefined) s.media = u.media;
     if (u.target !== undefined) s.target = u.target;
     if (s.on) s.bri = s.bri || 128;
@@ -151,7 +152,7 @@ export class Actions {
   message(text: string, seconds?: number, rgb?: [number, number, number]) {
     const m = this.settings.get().messages;
     const color = rgb ? ((rgb[0] & 255) << 16) | ((rgb[1] & 255) << 8) | (rgb[2] & 255) : m.color;
-    this.streamer.showMessage(String(text ?? ''), seconds ?? m.seconds, color, m.plants, m.scale);
+    this.streamer.showMessage(withFont(m.font ?? 0, textFont(String(text ?? '')).body), seconds ?? m.seconds, color, m.plants, m.scale);
     this.changed();
     setTimeout(() => this.changed(), (seconds ?? m.seconds) * 1000 + 500);
     return this.state();

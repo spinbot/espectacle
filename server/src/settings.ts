@@ -7,7 +7,7 @@ import crypto from 'crypto';
 export interface ServerSettings {
   timeZone: string;                  // for countdowns (set from the browser that saves the settings)
   mqtt: { enabled: boolean; host: string; port: number; username: string; password: string; prefix: string };
-  messages: { plants: string[]; seconds: number; color: number; scale: number };
+  messages: { plants: string[]; seconds: number; color: number; scale: number; font?: number };
   /** Baked into firmware built here (Devices → Build). */
   build: { wifiSsid: string; wifiPassword: string; serverUrl: string };
   /**

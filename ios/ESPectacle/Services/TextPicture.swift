@@ -59,11 +59,12 @@ enum TextPicture {
 
     /// Text as the controllers draw it: printable ASCII ("?" for anything else), at most 64 characters.
     /// One line break is kept, for a countdown's "<while counting>\n<when it gets there>" (each part up to
-    /// 64 characters; the controller only ever draws one of them).
+    /// 64 characters; the controller only ever draws one of them), and a leading \u{1} (the thin font).
     static func controllerText(_ s: String?) -> String {
         var out = ""
         var n = 0, broke = false
         for u in (s ?? "").unicodeScalars {
+            if u.value == 1 && out.isEmpty { out.append("\u{1}"); continue }   // the thin font's mark
             if u.value == 10 && !broke { out.append("\n"); n = 0; broke = true; continue }
             if n >= maxCharacters { continue }
             out.append((32...126).contains(u.value) ? Character(u) : "?")
