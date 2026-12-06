@@ -193,12 +193,17 @@ static void handleInfo() {
   d["textFx"] = true;                  // draws Marquee, Countdown and messages itself (firmware 1.15+)
   d["zoneLooks"] = true;               // props can have their own looks: POST /api/zones (firmware 1.16+)
   d["zonesId"] = zoneLooksId;
+  d["offLeds"] = true;                 // strings can have LEDs that always stay dark ("off" in /api/config)
   JsonArray arr = d["strings"].to<JsonArray>();
   for (int i = 0; i < cfg.nStrings; i++) {
     JsonObject s = arr.add<JsonObject>();
     s["pin"] = cfg.strings[i].pin;
     s["count"] = cfg.strings[i].count;
     s["order"] = cfg.strings[i].order;
+    if (cfg.strings[i].nOff) {
+      JsonArray off = s["off"].to<JsonArray>();
+      for (uint8_t k = 0; k < cfg.strings[i].nOff; k++) { JsonArray r = off.add<JsonArray>(); r.add(cfg.strings[i].offStart[k]); r.add(cfg.strings[i].offCount[k]); }
+    }
   }
   fillState(d["state"].to<JsonObject>());
   sendJson(200, d);
@@ -229,7 +234,17 @@ static void handleConfig() {
       total += count;
       if (total > MAX_LEDS) return sendErr(400, "too many LEDs");
       StringCfg &c = n.strings[n.nStrings++];
+      memset(&c, 0, sizeof c);       // unused fields zero, so comparing configs works
       c.pin = pin; c.count = count; strlcpy(c.order, order, sizeof(c.order));
+      // "off": [[first, how many], ...] - LEDs that always stay dark
+      JsonArray off = s["off"].as<JsonArray>();
+      if (!off.isNull() && off.size() > MAX_OFF) return sendErr(400, "at most 8 disabled ranges per string");
+      for (JsonArray r : off) {
+        if (r.size() < 2) return sendErr(400, "a disabled range is [first, count]");
+        int a = r[0] | -1, k = r[1] | 0;
+        if (a < 0 || a >= count || k < 1) return sendErr(400, "disabled range outside the string");
+        c.offStart[c.nOff] = a; c.offCount[c.nOff] = (uint16_t)(k < count - a ? k : count - a); c.nOff++;
+      }
     }
     if (n.nStrings == 0) return sendErr(400, "at least one string required");
   }

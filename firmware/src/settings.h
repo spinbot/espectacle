@@ -9,11 +9,22 @@
 #define DEFAULT_LED_PIN 16
 #endif
 
+#define MAX_OFF 8                     // disabled runs per string
+
 struct StringCfg {
   uint8_t  pin;
   uint16_t count;
   char     order[5];   // byte order on the wire: any of RGB ("GRB", "RGB"...) or RGBW ("GRBW", "WBRG"...)
+  // LEDs that are always off (a lead-in run, LEDs hidden behind something): first index and how many.
+  uint8_t  nOff;
+  uint16_t offStart[MAX_OFF], offCount[MAX_OFF];
 };
+
+/** Whether LED i of a string is one of its disabled LEDs. */
+inline bool stringLedOff(const StringCfg &c, uint16_t i) {
+  for (uint8_t k = 0; k < c.nOff; k++) if (i >= c.offStart[k] && i - c.offStart[k] < c.offCount[k]) return true;
+  return false;
+}
 
 struct Config {
   char      name[33];

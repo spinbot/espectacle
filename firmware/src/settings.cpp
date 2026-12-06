@@ -165,7 +165,14 @@ void settingsLoad() {
           if (total + count > MAX_LEDS) count = MAX_LEDS - total;
           if (count <= 0) break;
           StringCfg &c = cfg.strings[cfg.nStrings++];
+          memset(&c, 0, sizeof c);
           c.pin = pin; c.count = count; strlcpy(c.order, order, sizeof(c.order));
+          for (JsonArray r : s["off"].as<JsonArray>()) {
+            if (c.nOff >= MAX_OFF || r.size() < 2) break;
+            int a = r[0] | -1, k = r[1] | 0;
+            if (a < 0 || a >= count || k < 1) continue;
+            c.offStart[c.nOff] = a; c.offCount[c.nOff] = (uint16_t)(k < count - a ? k : count - a); c.nOff++;
+          }
           total += count;
         }
       }
@@ -204,6 +211,10 @@ void configSave() {
     s["pin"] = cfg.strings[i].pin;
     s["count"] = cfg.strings[i].count;
     s["order"] = cfg.strings[i].order;
+    if (cfg.strings[i].nOff) {
+      JsonArray off = s["off"].to<JsonArray>();
+      for (uint8_t k = 0; k < cfg.strings[i].nOff; k++) { JsonArray r = off.add<JsonArray>(); r.add(cfg.strings[i].offStart[k]); r.add(cfg.strings[i].offCount[k]); }
+    }
   }
   File f = LittleFS.open("/config.json", "w");
   if (f) { serializeJson(d, f); f.close(); }

@@ -8,6 +8,8 @@ export interface LEDString {
   count: number;
   order: string;
   plantID?: UUID | null;
+  /** LEDs that are always off and belong to no prop: [first, how many] (0-based), e.g. a lead-in run. */
+  off?: [number, number][] | null;
 }
 
 export interface Controller {

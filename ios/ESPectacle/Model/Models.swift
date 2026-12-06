@@ -7,6 +7,8 @@ struct LEDString: Codable, Identifiable, Equatable {
     var count: Int = 50
     var order: String = "GRB"
     var plantID: UUID?          // which plant this string decorates (app-side only)
+    /// LEDs that are always off: [first, count] runs, 0-based. They belong to no prop; updated firmware keeps them dark.
+    var off: [[Int]]? = nil
 
     /// The usual orders first, then every other RGBW order (firmware 1.11+ accepts any of them).
     static let orders: [String] = {
@@ -24,7 +26,48 @@ struct LEDString: Codable, Identifiable, Equatable {
     /// reports its own list (`DeviceInfo.pins`), which is used instead – e.g. for ESP32-S3 boards.
     static let validPins: [Int] = Array(1...18) + [21] + Array(33...45)
 
-    private enum CodingKeys: String, CodingKey { case pin, count, order, plantID }
+    private enum CodingKeys: String, CodingKey { case pin, count, order, plantID, off }
+
+    /// The always-off runs sorted, merged and clipped to the string. Mirrors offRuns() in server/shared/layout.ts.
+    var offRuns: [(start: Int, count: Int)] {
+        let runs = (off ?? []).compactMap { r -> (start: Int, count: Int)? in
+            guard r.count == 2 else { return nil }
+            let first = r[0].clamped(to: 0...count), end = (r[0] + r[1]).clamped(to: 0...count)
+            return end > first ? (first, end - first) : nil
+        }.sorted { $0.start < $1.start }
+        var out: [(start: Int, count: Int)] = []
+        for r in runs {
+            if let last = out.last, r.start <= last.start + last.count {
+                out[out.count - 1].count = max(last.count, r.start + r.count - last.start)
+            } else {
+                out.append(r)
+            }
+        }
+        return out
+    }
+
+    var offCount: Int { offRuns.reduce(0) { $0 + $1.count } }
+
+    /// "1-30, 100-120" (1-based, inclusive, as people count LEDs) -> runs; nil when it can't be read.
+    static func parseOff(_ text: String, count: Int) -> [[Int]]? {
+        var runs: [[Int]] = []
+        let parts = text.components(separatedBy: CharacterSet(charactersIn: ",; ")).filter { !$0.isEmpty }
+        for part in parts {
+            let ends = part.components(separatedBy: CharacterSet(charactersIn: "-–"))
+            guard (1...2).contains(ends.count), let a = Int(ends[0]), let b = ends.count == 2 ? Int(ends[1]) : a,
+                  a >= 1, b >= a, a <= count else { return nil }
+            runs.append([a - 1, min(b, count) - a + 1])
+        }
+        var s = LEDString(count: count)
+        s.off = runs
+        return s.offRuns.map { [$0.start, $0.count] }
+    }
+
+    static func formatOff(_ runs: [[Int]]?) -> String {
+        (runs ?? []).filter { $0.count == 2 }
+            .map { $0[1] == 1 ? "\($0[0] + 1)" : "\($0[0] + 1)-\($0[0] + $0[1])" }
+            .joined(separator: ", ")
+    }
 }
 
 /// An ESP32 controller in the yard.
@@ -337,6 +380,7 @@ struct DeviceInfo: Codable {
         var pin: Int
         var count: Int
         var order: String
+        var off: [[Int]]?
     }
     var id: String
     var name: String
@@ -358,6 +402,7 @@ struct DeviceInfo: Codable {
     var channels: Int?          // DDP channels (3 per LED), firmware 1.4+
     var ddp: Bool?              // xLights (DDP) is driving the LEDs right now
     var chip: String?           // e.g. "ESP32-S3", firmware 1.5+
+    var offLeds: Bool?          // firmware keeps always-off LEDs dark
     var psram: Int?             // bytes
     var pins: [Int]?            // GPIOs this controller allows for LED data, firmware 1.5+
 

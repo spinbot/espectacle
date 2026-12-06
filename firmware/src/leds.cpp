@@ -405,6 +405,7 @@ static void renderFrame() {
       uint32_t m = fxTextPixel(msgCtx, msgFit[geo[i].zone], geo[i], lit);
       col = lit ? m : 0;
     }
+    if (geo[i].zone == OTHER_ZONE) col = 0;   // on no prop: dark until it's assigned to one
     uint8_t r = lut[(col >> 16) & 0xFF], g = lut[(col >> 8) & 0xFF], b = lut[col & 0xFF];
     *p++ = r; *p++ = g; *p++ = b;
     sum += r + g + b;
@@ -426,9 +427,11 @@ static void outputFrame(uint32_t sum) {
   for (int s = 0; s < cfg.nStrings; s++) {
     Adafruit_NeoPixel *np = strips[s];
     uint16_t n = cfg.strings[s].count;
+    const StringCfg &sc = cfg.strings[s];
     for (uint16_t i = 0; i < n; i++) {
       uint8_t r = (p[0] * scale) >> 8, g = (p[1] * scale) >> 8, b = (p[2] * scale) >> 8;
       p += 3;
+      if (sc.nOff && stringLedOff(sc, i)) r = g = b = 0;   // disabled LEDs stay dark, whatever is drawn
       if (isRgbw[s]) {
         uint8_t w = r < g ? (r < b ? r : b) : (g < b ? g : b);
         np->setPixelColor(i, r - w, g - w, b - w, w);
@@ -445,8 +448,10 @@ static void renderIdentify() {
   bool onPhase = ((millis() / 300) & 1) == 0;
   for (int s = 0; s < cfg.nStrings; s++) {
     uint32_t c = onPhase ? cols[s] : 0;
-    for (uint16_t i = 0; i < cfg.strings[s].count; i++)
-      strips[s]->setPixelColor(i, (c >> 16) & 0xFF, (c >> 8) & 0xFF, c & 0xFF);
+    for (uint16_t i = 0; i < cfg.strings[s].count; i++) {
+      uint32_t k = stringLedOff(cfg.strings[s], i) ? 0 : c;
+      strips[s]->setPixelColor(i, (k >> 16) & 0xFF, (k >> 8) & 0xFF, k & 0xFF);
+    }
   }
   showAll();
 }
@@ -503,6 +508,7 @@ bool scanSolo(int s, int i, uint8_t v) {
   bool ok = true;
   if (i >= 0) {
     if (s < 0 || s >= cfg.nStrings || i >= cfg.strings[s].count) ok = false;
+    else if (stringLedOff(cfg.strings[s], i)) { /* disabled: stays dark */ }
     else {
       if (isRgbw[s]) strips[s]->setPixelColor(i, 0, 0, 0, v);
       else           strips[s]->setPixelColor(i, v, v, v);

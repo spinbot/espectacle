@@ -442,6 +442,14 @@ this angle; LED positions and prop placements don't change.
 - **LED ranges** let several props share one string: each range is a controller string, the first LED
   (numbered from 1) and a count; a prop's ranges run one after another. Props without ranges use the
   whole strings assigned to them, as before.
+- **Always-off LEDs**: each string can list LEDs to keep dark, e.g. `1-30, 100-120` (website Devices →
+  Set up, or the app's controller settings). They belong to no prop: props, scans and the layout skip
+  them. Changing them needs no rescan: props keep every remaining LED's position (LEDs switched back on
+  are placed between their neighbours) and drawn shapes are redrawn over the real LEDs. Up to 8 ranges per
+  string; the controller firmware needs updating to keep them dark.
+- **LEDs on no prop stay dark** (needs the updated firmware): once a controller has its layout, only LEDs assigned to a
+  prop light up. *Identify*, and a new controller that has no layout yet, still light every LED, so
+  you can check the wiring.
 - Every map (scanned, drawn or cloned) is valid whenever the prop's LED count matches, whichever
   controllers, strings or ranges feed it.
 - **Fine-tune LED positions** (website, Props tab → open a scanned prop): the view flies to the prop,

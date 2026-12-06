@@ -97,7 +97,11 @@ final class TreeStore: ObservableObject {
             data.controllers[i].host = h
             return
         }
-        let strings = info.strings.map { LEDString(pin: $0.pin, count: $0.count, order: $0.order) }
+        let strings = info.strings.map { s -> LEDString in
+            var str = LEDString(pin: s.pin, count: s.count, order: s.order)
+            if let off = s.off, !off.isEmpty { str.off = off }
+            return str
+        }
         data.controllers.append(Controller(id: info.id, name: info.name, host: h,
                                            strings: strings, maxMilliamps: info.maxMilliamps ?? 2000))
         try? await DeviceClient(host: h).setState(data.state, extras: textExtras(data.state))
@@ -114,7 +118,59 @@ final class TreeStore: ObservableObject {
                                                                   maxMilliamps: c.maxMilliamps)
         online[c.id] = info
         if let i = data.controllers.firstIndex(where: { $0.id == c.id }) {
-            data.controllers[i] = c
+            let before = data
+            var after = data
+            after.controllers[i] = c
+            refitProps(before: before, after: &after)
+            data = after
+        }
+    }
+
+    /// A prop's LEDs in order, as "controller/string/index".
+    private func ledIDs(of plant: Plant, in d: AppData) -> [String] {
+        strings(of: plant, in: d).flatMap { ps in (0..<ps.count).map { "\(ps.controller.id)/\(ps.stringIndex)/\(ps.start + $0)" } }
+    }
+
+    /// After strings' always-off LEDs change (`before` -> `after`), keeps each prop's map fitting its LEDs:
+    /// a drawn shape with a number of LEDs is redrawn with the new number when the shape can take it;
+    /// anything else keeps every remaining LED's position and drops the disabled ones, and LEDs switched
+    /// back on go between their neighbours (estimated). No rescan is needed. Mirrors refitProps() in server/shared/offleds.ts.
+    private func refitProps(before: AppData, after: inout AppData) {
+        for pi in after.plants.indices {
+            let p = after.plants[pi]
+            guard let was = before.plants.first(where: { $0.id == p.id }), let oldMap = was.map else { continue }
+            let oldIDs = ledIDs(of: was, in: before), newIDs = ledIDs(of: p, in: after)
+            guard !oldIDs.isEmpty, oldIDs.count == oldMap.leds.count, oldIDs != newIDs, !newIDs.isEmpty else { continue }
+            if var shape = p.shape, shape.perMetre == nil {
+                shape.count = newIDs.count
+                let m = ShapeGenerator.map(for: shape)
+                if m.leds.count == newIDs.count {
+                    after.plants[pi].shape = shape
+                    var map = m
+                    map.portable = p.map?.portable ?? true
+                    after.plants[pi].map = map
+                    continue
+                }
+            }
+            var at: [String: Int] = [:]
+            for (i, id) in oldIDs.enumerated() { at[id] = i }
+            let kept: [MappedLED?] = newIDs.map { at[$0].map { oldMap.leds[$0] } }
+            let keptIdx = kept.indices.filter { kept[$0] != nil }
+            let leds: [MappedLED] = kept.indices.map { i in
+                if let l = kept[i] { return l }
+                // Switched back on: on the line between its kept neighbours on the wire (estimated).
+                let a = keptIdx.last { $0 < i }, b = keptIdx.first { $0 > i }
+                if let a, let b, let pa = kept[a], let pb = kept[b] {
+                    let t = Float(i - a) / Float(b - a)
+                    return MappedLED(x: pa.x + (pb.x - pa.x) * t, y: pa.y + (pb.y - pa.y) * t,
+                                     z: pa.z + (pb.z - pa.z) * t, quality: .interpolated)
+                }
+                let n = (a.flatMap { kept[$0] }) ?? (b.flatMap { kept[$0] }) ?? oldMap.leds[0]
+                return MappedLED(x: n.x, y: n.y, z: n.z, quality: .interpolated)
+            }
+            var map = oldMap
+            map.leds = leds
+            after.plants[pi].map = map
         }
     }
 
@@ -204,7 +260,27 @@ final class TreeStore: ObservableObject {
     /// A plant's LEDs in order: its LED ranges when it has them, otherwise the whole strings assigned to
     /// it (controller order, then string order). This is the scan / map order.
     /// Mirrors stringsOf() in server/shared/layout.ts.
-    func strings(of plant: Plant) -> [PlantString] {
+    func strings(of plant: Plant) -> [PlantString] { strings(of: plant, in: data) }
+
+    /// A string's LEDs from `start`, cut around its always-off LEDs. Mirrors withoutOff() in layout.ts.
+    private func withoutOff(_ c: Controller, _ si: Int, start: Int, count: Int) -> [PlantString] {
+        let s = c.strings[si]
+        var out: [PlantString] = []
+        var i = start
+        let end = start + count
+        for r in s.offRuns {
+            if r.start + r.count <= i { continue }
+            if r.start >= end { break }
+            if r.start > i { out.append(PlantString(controller: c, stringIndex: si, string: s, start: i, count: r.start - i)) }
+            i = max(i, r.start + r.count)
+        }
+        if i < end { out.append(PlantString(controller: c, stringIndex: si, string: s, start: i, count: end - i)) }
+        return out
+    }
+
+    /// strings(of:) for another copy of the project (refitting compares before and after).
+    /// A string's always-off LEDs are left out, so a run with some in the middle comes back as two pieces.
+    func strings(of plant: Plant, in data: AppData) -> [PlantString] {
         var out: [PlantString] = []
         if let parts = plant.parts, !parts.isEmpty {
             for p in parts {
@@ -213,13 +289,13 @@ final class TreeStore: ObservableObject {
                 let s = c.strings[p.string]
                 let start = p.start.clamped(to: 0...s.count)
                 let count = p.count.clamped(to: 0...(s.count - start))
-                if count > 0 { out.append(PlantString(controller: c, stringIndex: p.string, string: s, start: start, count: count)) }
+                if count > 0 { out += withoutOff(c, p.string, start: start, count: count) }
             }
             return out
         }
         for c in data.controllers {
             for (i, s) in c.strings.enumerated() where s.plantID == plant.id {
-                out.append(PlantString(controller: c, stringIndex: i, string: s, start: 0, count: s.count))
+                out += withoutOff(c, i, start: 0, count: s.count)
             }
         }
         return out
@@ -289,7 +365,10 @@ final class TreeStore: ObservableObject {
     }
 
     /// LEDs that aren't on any plant.
-    var unassignedLEDs: Int { ledOwners().values.reduce(0) { $0 + $1.filter { $0 == nil }.count } }
+    var unassignedLEDs: Int {
+        ledOwners().values.reduce(0) { $0 + $1.filter { $0 == nil }.count }
+            - data.controllers.reduce(0) { $0 + $1.strings.reduce(0) { $0 + $1.offCount } }
+    }
 
     /// Names of other plants that claim some of this plant's LEDs.
     func overlaps(of plant: Plant) -> [String] {

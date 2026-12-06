@@ -208,6 +208,7 @@ struct ControllerDetailView: View {
                     Picker("Colour order", selection: $s.order) {
                         ForEach(LEDString.orders, id: \.self) { Text($0).tag($0) }
                     }
+                    OffLEDsField(string: $s, firmwareKeepsDark: info == nil || info?.offLeds == true)
                 }
             }
             .onDelete { c.wrappedValue.strings.remove(atOffsets: $0) }
@@ -224,7 +225,7 @@ struct ControllerDetailView: View {
         } header: {
             Text("LED strings")
         } footer: {
-            Text("WS2812B strips are usually GRB; WS2811 bullet pixels are usually RGB. Use GRBW/RGBW for SK6812 with a white LED; other RGBW strips (e.g. WS2814) can use any order, such as WBRG (firmware 1.11+). If colours look wrong, try another order. Assign each string to a prop on the Props tab. Moving a string to another pin or controller keeps its prop's scan; if you change its LED count, the prop asks which LEDs were added or removed.")
+            Text("WS2812B strips are usually GRB; WS2811 bullet pixels are usually RGB. Use GRBW/RGBW for SK6812 with a white LED; other RGBW strips (e.g. WS2814) can use any order, such as WBRG (firmware 1.11+). If colours look wrong, try another order. Assign each string to a prop on the Props tab. Moving a string to another pin or controller keeps its prop's scan; if you change its LED count, the prop asks which LEDs were added or removed. Always-off LEDs (e.g. 1-30, 100-120) stay dark and belong to no prop: props skip them and keep their positions, so nothing needs scanning again.")
         }
 
         Section {
@@ -350,6 +351,7 @@ struct ControllerDetailView: View {
         if Set(pins).count != pins.count { return "Two strings use the same GPIO pin; each needs its own." }
         if c.strings.contains(where: { $0.count < 1 }) { return "Each string needs at least 1 LED." }
         if c.totalLEDs > 1500 { return "\(c.totalLEDs) LEDs in total; a controller can drive at most 1500." }
+        if c.strings.contains(where: { $0.offRuns.count > 8 }) { return "A string can have at most 8 always-off ranges." }
         return nil
     }
 
@@ -372,5 +374,46 @@ struct ControllerDetailView: View {
             }
             saving = false
         }
+    }
+}
+
+/// "Always off" LEDs of a string, typed as 1-based ranges ("1-30, 100-120").
+private struct OffLEDsField: View {
+    @Binding var string: LEDString
+    let firmwareKeepsDark: Bool
+    @State private var text = ""
+    @State private var bad = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack {
+                Text("Always off")
+                Spacer()
+                TextField("none", text: $text)
+                    .multilineTextAlignment(.trailing)
+                    .keyboardType(.numbersAndPunctuation)
+                    .autocorrectionDisabled()
+                    .onSubmit(apply)
+                    .onChange(of: text) { apply() }
+            }
+            if bad {
+                Text("Use LED numbers like 1-30, 100-120 (1 to \(string.count)).").font(.caption).foregroundStyle(.red)
+            } else if string.offCount > 0 {
+                Text("\(string.offCount) LEDs kept dark and skipped by props").font(.caption).foregroundStyle(.secondary)
+                if !firmwareKeepsDark {
+                    Text("Update this controller's firmware to keep them dark; props skip them either way.")
+                        .font(.caption).foregroundStyle(.orange)
+                }
+            }
+        }
+        .onAppear { text = LEDString.formatOff(string.off) }
+        .onChange(of: string.count) { apply() }
+    }
+
+    private func apply() {
+        guard let runs = LEDString.parseOff(text, count: string.count) else { bad = true; return }
+        bad = false
+        let new: [[Int]]? = runs.isEmpty ? nil : runs
+        if new != string.off { string.off = new }
     }
 }

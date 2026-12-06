@@ -61,7 +61,10 @@ struct DeviceClient {
         let body: [String: Any] = [
             "name": name,
             "maxMilliamps": maxMilliamps,
-            "strings": strings.map { ["pin": $0.pin, "count": $0.count, "order": $0.order] as [String: Any] },
+            "strings": strings.map {
+                ["pin": $0.pin, "count": $0.count, "order": $0.order,
+                 "off": $0.offRuns.map { [$0.start, $0.count] }] as [String: Any]
+            },
         ]
         let data = try await request("POST", "/api/config", json: body, timeout: 8)
         return try JSONDecoder().decode(DeviceInfo.self, from: data)

@@ -27,7 +27,8 @@ import { Firmware, compareVersions } from './firmware.js';
 import { Builder } from './builder.js';
 import { request } from './controllers.js';
 import type { AppData, LightState } from '../shared/project.js';
-import { ledCountOf, layoutKey, mapIsCurrent, stringsOf } from '../shared/layout.js';
+import { ledCountOf, layoutKey, mapIsCurrent, stringsOf, offRuns } from '../shared/layout.js';
+import { refitProps } from '../shared/offleds.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const dataDir = path.resolve(env('DATA') ?? 'data');
@@ -192,7 +193,7 @@ export function makeApp() {
         const info = controllers.status.get(c.id);
         const best = files.find(f => Firmware.suits(f, info).exact) ?? null;
         return {
-          id: c.id, name: c.name, host: c.host, maxMilliamps: c.maxMilliamps, strings: c.strings.map(s => ({ pin: s.pin, count: s.count, order: s.order })),
+          id: c.id, name: c.name, host: c.host, maxMilliamps: c.maxMilliamps, strings: c.strings.map(s => ({ pin: s.pin, count: s.count, order: s.order, off: offRuns(s) })),
           leds: c.strings.reduce((n, s) => n + s.count, 0), online: !!info, info: info ?? null,
           update: firmware.updates.get(c.id) ?? null,
           best: best ? { name: best.name, version: best.version } : null,
@@ -236,8 +237,12 @@ export function makeApp() {
     if (!c) { res.status(404).json({ error: 'no such controller' }); return; }
     const b = req.body ?? {};
     const name = String(b.name ?? '').trim().slice(0, 31);
-    const strings = Array.isArray(b.strings) ? b.strings.map((s: { pin: unknown; count: unknown; order: unknown }) =>
-      ({ pin: Math.round(Number(s.pin)), count: Math.round(Number(s.count)), order: String(s.order ?? 'GRB') })) : [];
+    // `off`: LEDs that always stay dark and belong to no prop ([first, count] runs, 0-based).
+    const strings = Array.isArray(b.strings) ? b.strings.map((s: { pin: unknown; count: unknown; order: unknown; off?: unknown }) => {
+      const count = Math.round(Number(s.count));
+      const off = offRuns({ count, off: Array.isArray(s.off) ? (s.off as [number, number][]).slice(0, 8) : [] });
+      return { pin: Math.round(Number(s.pin)), count, order: String(s.order ?? 'GRB'), off };
+    }) : [];
     const maxMilliamps = Math.max(0, Math.min(60000, Math.round(Number(b.maxMilliamps) || 0)));
     if (!name) { res.status(400).json({ error: 'give it a name' }); return; }
     if (!strings.length || strings.length > 4) { res.status(400).json({ error: 'between 1 and 4 strings' }); return; }
@@ -250,7 +255,11 @@ export function makeApp() {
       if (cur) {
         cur.name = name;
         cur.maxMilliamps = maxMilliamps;
-        cur.strings = strings.map((s: { pin: number; count: number; order: string }, i: number) => ({ ...s, plantID: cur.strings[i]?.plantID ?? null }));
+        cur.strings = strings.map((s: { pin: number; count: number; order: string; off: [number, number][] }, i: number) =>
+          ({ pin: s.pin, count: s.count, order: s.order, plantID: cur.strings[i]?.plantID ?? null, ...(s.off.length ? { off: s.off } : {}) }));
+        // Props wired over LEDs that were switched off (or back on): their maps follow.
+        const fit = refitProps(fresh.data, data);
+        if (fit.redrawn.length || fit.trimmed.length) console.log(`always-off LEDs: redrew ${fit.redrawn.join(', ') || 'none'}; refitted ${fit.trimmed.join(', ') || 'none'}`);
       }
       await storage.put(data, fresh.revision, true);
       announce();

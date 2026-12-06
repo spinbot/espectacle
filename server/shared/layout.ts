@@ -15,12 +15,68 @@ const clampI = (v: number, lo: number, hi: number) => Math.min(Math.max(v, lo), 
 
 export const zoneOfPlantAt = (index: number) => Math.min(index, OTHER_ZONE - 1);
 
+/** A string's disabled LEDs as sorted, merged [first, count] runs inside the string. */
+export function offRuns(s: { count: number; off?: [number, number][] | null }): [number, number][] {
+  const runs = (s.off ?? [])
+    .map(([a, n]) => {
+      const a0 = Math.trunc(a) || 0, end = clampI(a0 + (Math.trunc(n) || 0), 0, s.count), first = clampI(a0, 0, s.count);
+      return [first, end - first] as [number, number];
+    })
+    .filter(([, n]) => n > 0)
+    .sort((x, y) => x[0] - y[0]);
+  const out: [number, number][] = [];
+  for (const [a, n] of runs) {
+    const last = out[out.length - 1];
+    if (last && a <= last[0] + last[1]) last[1] = Math.max(last[1], a + n - last[0]);
+    else out.push([a, n]);
+  }
+  return out;
+}
+
+export const offCount = (s: { count: number; off?: [number, number][] | null }) => offRuns(s).reduce((n, r) => n + r[1], 0);
+
+/** Whether LED `i` (0-based) of the string is disabled. */
+export const isOff = (s: { count: number; off?: [number, number][] | null }, i: number) =>
+  offRuns(s).some(([a, n]) => i >= a && i < a + n);
+
+/** "1-30, 100-120" (1-based, inclusive, as people count LEDs) <-> runs. Null when it can't be read. */
+export function parseOff(text: string, count: number): [number, number][] | null {
+  const out: [number, number][] = [];
+  for (const part of text.split(/[,;\s]+/).filter(Boolean)) {
+    const m = /^(\d+)(?:\s*[-–]\s*(\d+))?$/.exec(part);
+    if (!m) return null;
+    const a = Number(m[1]), b = m[2] ? Number(m[2]) : a;
+    if (a < 1 || b < a || a > count) return null;
+    out.push([a - 1, Math.min(b, count) - a + 1]);
+  }
+  return offRuns({ count, off: out });
+}
+export const formatOff = (runs: [number, number][] | null | undefined) =>
+  (runs ?? []).map(([a, n]) => (n === 1 ? `${a + 1}` : `${a + 1}-${a + n}`)).join(', ');
+
+/** Cuts a run of a string's LEDs around its disabled LEDs. */
+function withoutOff(c: Controller, stringIndex: number, start: number, count: number): PlantPiece[] {
+  const s = c.strings[stringIndex];
+  const out: PlantPiece[] = [];
+  let i = start;
+  const end = start + count;
+  for (const [a, n] of offRuns(s)) {
+    if (a + n <= i) continue;
+    if (a >= end) break;
+    if (a > i) out.push({ controller: c, stringIndex, start: i, count: a - i });
+    i = Math.max(i, a + n);
+  }
+  if (i < end) out.push({ controller: c, stringIndex, start: i, count: end - i });
+  return out;
+}
+
 /** One run of a plant's LEDs: `count` LEDs from `start` on one string. */
 export interface PlantPiece { controller: Controller; stringIndex: number; start: number; count: number }
 
 /**
  * A plant's LEDs in order (TreeStore.strings(of:)): its parts when it has them, otherwise the whole
- * strings assigned to it (controller order, then string order). This is the scan / map order.
+ * strings assigned to it (controller order, then string order). This is the scan / map order. A string's
+ * disabled LEDs (`off`) are left out, so a run with some in the middle comes back as two pieces.
  */
 export function stringsOf(data: AppData, plant: Plant): PlantPiece[] {
   const out: PlantPiece[] = [];
@@ -31,12 +87,12 @@ export function stringsOf(data: AppData, plant: Plant): PlantPiece[] {
       if (!c || !s) continue;
       const start = clampI(Math.trunc(p.start) || 0, 0, s.count);
       const count = clampI(Math.trunc(p.count) || 0, 0, s.count - start);
-      if (count > 0) out.push({ controller: c, stringIndex: p.string, start, count });
+      if (count > 0) out.push(...withoutOff(c, p.string, start, count));
     }
     return out;
   }
   for (const c of data.controllers) {
-    c.strings.forEach((s, i) => { if (s.plantID === plant.id) out.push({ controller: c, stringIndex: i, start: 0, count: s.count }); });
+    c.strings.forEach((s, i) => { if (s.plantID === plant.id) out.push(...withoutOff(c, i, 0, s.count)); });
   }
   return out;
 }

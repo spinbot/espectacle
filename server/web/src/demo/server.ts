@@ -3,6 +3,8 @@
 // Installed before the website's own code runs (see ../demo.ts); nothing else in the website changes.
 import type { AppData, ProjectEnvelope } from '../../../shared/project.js';
 import { activeSchedule, nextStart } from '../../../shared/schedule.js';
+import { offRuns } from '../../../shared/layout.js';
+import { refitProps } from '../../../shared/offleds.js';
 import { demoArea, demoProject, DEMO_CONTROLLERS, DEMO_FOUND } from './seed.js';
 import { gunzip, gzip, readTar, writeTar } from './tar.js';
 
@@ -94,7 +96,7 @@ const publicSettings = () => {
 const started = Date.now();
 const S2_PINS = [...Array.from({ length: 18 }, (_, i) => i + 1), 21, ...Array.from({ length: 13 }, (_, i) => i + 33)];
 function info(c: AppData['controllers'][number]) {
-  return { id: c.id, name: c.name, ip: c.host, fw: '1.14.0', board: 'lolin_s2_mini', chip: 'ESP32-S2', strings: c.strings.map(s => ({ pin: s.pin, count: s.count, order: s.order })),
+  return { id: c.id, name: c.name, ip: c.host, fw: '1.14.0', board: 'lolin_s2_mini', chip: 'ESP32-S2', offLeds: true, strings: c.strings.map(s => ({ pin: s.pin, count: s.count, order: s.order, off: offRuns(s) })),
     pins: S2_PINS, maxLeds: 1500, maxStrings: 4, maxMilliamps: c.maxMilliamps, ota: true, ddp: true, up: Date.now() - started + 3 * 3600e3,
     ssid: 'Demo WiFi', rssi: -52 - (c.id.charCodeAt(c.id.length - 1) % 9) };
 }
@@ -153,7 +155,7 @@ async function handle(method: string, path: string, init?: RequestInit): Promise
     return ok({
       firmware: [],
       devices: d.controllers.map(c => ({ id: c.id, name: c.name, host: c.host, maxMilliamps: c.maxMilliamps,
-        strings: c.strings.map(s => ({ pin: s.pin, count: s.count, order: s.order })), leds: c.strings.reduce((n, s) => n + s.count, 0),
+        strings: c.strings.map(s => ({ pin: s.pin, count: s.count, order: s.order, off: offRuns(s) })), leds: c.strings.reduce((n, s) => n + s.count, 0),
         online: true, info: info(c), update: null, best: null, updateAvailable: false, compatible: [] })),
       found: d.controllers.some(c => c.id === DEMO_FOUND.id) ? [] : [{ ...DEMO_FOUND }],
     });
@@ -182,7 +184,11 @@ async function handle(method: string, path: string, init?: RequestInit): Promise
     if (new Set(strings.map((s: { pin: number }) => s.pin)).size !== strings.length) return fail(400, 'GPIO pin used twice');
     if (strings.reduce((n: number, s: { count: number }) => n + s.count, 0) > 1500) return fail(400, 'too many LEDs (1500 at most)');
     c.name = String(name).trim(); c.maxMilliamps = Number(maxMilliamps) || c.maxMilliamps;
-    c.strings = strings.map((s: { pin: number; count: number; order: string }, i: number) => ({ pin: s.pin, count: s.count, order: s.order, plantID: c.strings[i]?.plantID ?? null }));
+    c.strings = strings.map((s: { pin: number; count: number; order: string; off?: [number, number][] }, i: number) => {
+      const off = offRuns({ count: s.count, off: s.off ?? [] });
+      return { pin: s.pin, count: s.count, order: s.order, plantID: c.strings[i]?.plantID ?? null, ...(off.length ? { off } : {}) };
+    });
+    refitProps(envelope().data, d);
     saveEnvelope(d);
     return ok({ ok: true, info: info(c) });
   }
