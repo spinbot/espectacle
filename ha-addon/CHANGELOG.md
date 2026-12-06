@@ -1,0 +1,20 @@
+# Changelog
+
+## Unreleased
+
+- Countdown: write your own text with variables, e.g. `%d days until Christmas!` (`%d` days, `%D` "N days", `%h` `%m` `%s`, `%t` HH:MM:SS), plus a separate message for when it gets there. Needs the updated controller firmware.
+- Panel props: separate column and row spacing.
+- 3D view: new Detail slider, and LEDs stay separate when you zoom in close instead of merging into a blob.
+
+## 1.16.4
+
+- Per-string bit speed (400–800 kHz) for strings that need a slower signal, e.g. curtains with a repeater.
+
+## 1.16.3
+
+- LEDs can be set always off on a string; turning them back on fits them between their neighbours without a rescan.
+- LEDs that aren't on any prop stay dark.
+
+## 1.16.2
+
+- Android app fixes.

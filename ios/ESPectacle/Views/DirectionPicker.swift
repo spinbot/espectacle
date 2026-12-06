@@ -85,8 +85,16 @@ struct OnlineEffectSection: View {
                                                                    set: { target.wrappedValue = ($0.timeIntervalSince1970 * 1000).rounded() }))
                 }
             }
-            if effect.usesText {
-                TextField(effect.usesTarget ? "When it gets there: MERRY CHRISTMAS" : "Merry Christmas",
+            if effect.usesTarget {
+                // A countdown's text is "<while counting>\n<when it gets there>" (see countdownText in the firmware).
+                TextField(String("While counting: 24 DAYS, or e.g. %d days until Christmas!"),
+                          text: Binding(get: { Self.countdownParts(text).during },
+                                        set: { text = Self.joinCountdown($0, Self.countdownParts(text).after) }))
+                TextField("When it gets there: MERRY CHRISTMAS",
+                          text: Binding(get: { Self.countdownParts(text).after },
+                                        set: { text = Self.joinCountdown(Self.countdownParts(text).during, $0) }))
+            } else if effect.usesText {
+                TextField("Merry Christmas",
                           text: Binding(get: { text ?? "" }, set: { text = $0.isEmpty ? nil : $0 }))
             }
             if effect.usesMedia {
@@ -100,7 +108,8 @@ struct OnlineEffectSection: View {
             Text(effect.usesTarget ? "Countdown" : effect.usesText ? "Text" : "Video")
         } footer: {
             if effect.usesText {
-                Text("Controllers with firmware 1.15 or later draw the text themselves. Older firmware needs your ESPectacle server (server sync in Controllers → Server), which streams it.")
+                Text((effect.usesTarget ? "While counting: %d days, %D \u{201C}24 days\u{201D} (the clock on the last day), %h %m %s hours, minutes, seconds, %t 05:12:09. " : "")
+                     + "Controllers with firmware 1.15 or later draw the text themselves. Older firmware needs your ESPectacle server (server sync in Controllers → Server), which streams it.")
             } else if !sync.enabled {
                 Text("Video is drawn by your ESPectacle server. Turn on server sync (Controllers → Server) to use it.")
                     .foregroundStyle(.orange)
@@ -113,5 +122,18 @@ struct OnlineEffectSection: View {
         .task(id: effect.id) {
             if effect.usesMedia { videos = await sync.mediaList() }
         }
+    }
+
+    /// A countdown's text as its two parts. Mirrors splitCountdownText() in server/shared/online.ts.
+    static func countdownParts(_ text: String?) -> (during: String, after: String) {
+        let t = text ?? ""
+        if let nl = t.firstIndex(of: "\n") { return (String(t[..<nl]), String(t[t.index(after: nl)...])) }
+        return t.contains("%") ? (t, "") : ("", t)
+    }
+
+    /// The two parts back as one text (nil when both are empty).
+    static func joinCountdown(_ during: String, _ after: String) -> String? {
+        let t = during.isEmpty ? after : during + "\n" + after
+        return t.isEmpty ? nil : t
     }
 }

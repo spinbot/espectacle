@@ -109,7 +109,7 @@ input[type=color] { width: 40px; height: 28px; border: none; background: none; p
 #view-controls input { width: 90px; accent-color: var(--accent); }
 @media (max-width: 760px) { #view-controls input { width: 64px; } }
 #view-controls button { align-self: center; font-size: 11px; padding: 4px 8px; }
-#nav-hint { position: absolute; left: 10px; top: 10px; max-width: 46%; padding: 5px 9px; font-size: 11px; color: var(--muted);
+#nav-hint { position: absolute; right: 10px; top: 62px; max-width: 360px; padding: 5px 9px; font-size: 11px; color: var(--muted);
   background: rgba(17,24,39,0.7); border: 1px solid var(--line); border-radius: 10px; z-index: 2; pointer-events: none; }
 @media (max-width: 760px) { #nav-hint { display: none; } }
 .dir-presets { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }

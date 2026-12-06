@@ -211,25 +211,51 @@ static char *put2(char *o, const char *end, uint32_t v) {
   if (o < end) *o++ = (char)('0' + v % 10);
   return o;
 }
-// "24 DAYS", then "05:12:09" on the last day, then the message (default "MERRY CHRISTMAS"). Same as the server.
-static void countdownText(char *out, int size, uint32_t target, uint64_t wallMs, const char *after) {
+static char *putClock(char *o, const char *end, uint32_t sec) {
+  o = put2(o, end, sec / 3600 % 24); o = putStr(o, end, ":");
+  o = put2(o, end, (sec / 60) % 60); o = putStr(o, end, ":");
+  return put2(o, end, sec % 60);
+}
+// The countdown's text. `text` is "<while counting>\n<when it gets there>"; with no line break, text containing
+// a % is the while-counting part, anything else the message at the end (as before). While counting: the given
+// text with %d (days), %D ("24 days", "1 day", the clock on the last day), %h, %m, %s (hours 0-23, minutes,
+// seconds), %t (HH:MM:SS) and %% filled in; by default "24 DAYS", then "05:12:09" on the last day. At the end: the
+// message, by default "MERRY CHRISTMAS". Same as countdownText() in server/shared/online.ts.
+static void countdownText(char *out, int size, uint32_t target, uint64_t wallMs, const char *text) {
   char *o = out;
   const char *end = out + size - 1;
   if (!target) target = nextChristmasUtc(wallMs);
+  if (!text) text = "";
+  const char *nl = nullptr, *pct = nullptr, *z = text;
+  for (; *z; z++) { if (*z == '\n' && !nl) nl = z; if (*z == '%' && !pct) pct = z; }
+  const char *during = "", *duringEnd = during, *after = text;
+  if (nl) { during = text; duringEnd = nl; after = nl + 1; }
+  else if (pct) { during = text; duringEnd = z; after = ""; }
   int64_t ms = (int64_t)target * 1000 - (int64_t)wallMs;
   if (ms <= 0) {
-    o = putStr(o, end, (after && *after) ? after : "MERRY CHRISTMAS");
-  } else if (ms >= 86400000) {
-    uint32_t days = (uint32_t)(ms / 86400000);
-    o = putUint(o, end, days);
-    o = putStr(o, end, days == 1 ? " DAY" : " DAYS");
+    o = putStr(o, end, *after ? after : "MERRY CHRISTMAS");
   } else {
-    uint32_t sec = (uint32_t)(ms / 1000);
-    o = put2(o, end, sec / 3600);
-    o = putStr(o, end, ":");
-    o = put2(o, end, (sec / 60) % 60);
-    o = putStr(o, end, ":");
-    o = put2(o, end, sec % 60);
+    uint32_t sec = (uint32_t)(ms / 1000), days = sec / 86400;
+    if (during == duringEnd) {
+      if (days) { o = putUint(o, end, days); o = putStr(o, end, days == 1 ? " DAY" : " DAYS"); }
+      else o = putClock(o, end, sec);
+    } else {
+      for (const char *p = during; p < duringEnd && o < end; p++) {
+        if (*p != '%' || p + 1 >= duringEnd) { *o++ = *p; continue; }
+        switch (*++p) {
+          case 'd': o = putUint(o, end, days); break;
+          case 'D': if (days) { o = putUint(o, end, days); o = putStr(o, end, days == 1 ? " day" : " days"); }
+                    else o = putClock(o, end, sec);
+                    break;
+          case 'h': o = putUint(o, end, sec / 3600 % 24); break;
+          case 'm': o = put2(o, end, (sec / 60) % 60); break;
+          case 's': o = put2(o, end, sec % 60); break;
+          case 't': o = putClock(o, end, sec); break;
+          case '%': *o++ = '%'; break;
+          default: if (o < end) *o++ = '%'; if (o < end) *o++ = *p;
+        }
+      }
+    }
   }
   *o = 0;
 }

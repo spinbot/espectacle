@@ -2,7 +2,8 @@
 # Makes a release: ./release.sh 1.16.1
 #
 # Sets the version in the three files that carry it (firmware/src/settings.h, ha-addon/config.yaml, and the
-# fallback in android/app/build.gradle.kts), commits, tags v1.16.1 and pushes both. The tag starts the
+# fallback in android/app/build.gradle.kts), renames "## Unreleased" in ha-addon/CHANGELOG.md (the release notes
+# Home Assistant shows with the update) to "## 1.16.1", commits, tags v1.16.1 and pushes both. The tag starts the
 # firmware/Android release (firmware.yml) and the Docker image the Home Assistant add-on pulls (docker.yml).
 #
 #   ./release.sh 1.16.1            asks before committing and pushing
@@ -33,6 +34,7 @@ git rev-parse --git-dir >/dev/null 2>&1 || die "not a git repository"
 FW=firmware/src/settings.h
 ADDON=ha-addon/config.yaml
 GRADLE=android/app/build.gradle.kts
+CHANGES=ha-addon/CHANGELOG.md
 for f in "$FW" "$ADDON" "$GRADLE"; do [ -f "$f" ] || die "can't find $f"; done
 
 [ -z "$(git status --porcelain)" ] || { git status --short; die "there are uncommitted changes: commit (or stash) them first"; }
@@ -62,6 +64,15 @@ grep -q "^#define FW_VERSION *\"$version\"" "$FW" || die "couldn't set the versi
 grep -q "^version: \"$version\"" "$ADDON" || die "couldn't set the version in $ADDON"
 grep -q "^val version = .*?: \"$version\"" "$GRADLE" || die "couldn't set the version in $GRADLE"
 
+# Release notes: the "## Unreleased" section becomes this version's.
+files=("$FW" "$ADDON" "$GRADLE")
+if [ -f "$CHANGES" ] && grep -q '^## Unreleased *$' "$CHANGES"; then
+  perl -pi -e 's/^## Unreleased *$/## '"$version"'/' "$CHANGES"
+  files+=("$CHANGES")
+else
+  echo "Note: no '## Unreleased' section in $CHANGES, so Home Assistant will show no notes for $version."
+fi
+
 echo "Version $current -> $version:"
 git --no-pager diff --stat
 git --no-pager diff -U0 | grep '^[+-][^+-]' || true
@@ -70,12 +81,12 @@ if [ "$yes" = 0 ]; then
   if [ "$push" = 1 ]; then q="Commit, tag $tag and push to GitHub?"; else q="Commit and tag $tag (no push)?"; fi
   read -r -p "$q [y/N] " ok
   if [[ ! "$ok" =~ ^[Yy] ]]; then
-    git checkout -- "$FW" "$ADDON" "$GRADLE"
+    git checkout -- "${files[@]}"
     die "stopped; the files are back as they were"
   fi
 fi
 
-git commit -q -m "Release $tag" -- "$FW" "$ADDON" "$GRADLE"
+git commit -q -m "Release $tag" -- "${files[@]}"
 git tag -a "$tag" -m "ESPectacle $version"
 echo "Committed and tagged $tag."
 

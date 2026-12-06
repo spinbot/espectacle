@@ -361,7 +361,8 @@ function shapeEditor(box: HTMLElement, p: Plant, changed: () => void) {
       const presets = ['8x8', '16x16', '32x8', '8x32'];
       fields = `<label>Panel <select data-preset>${presets.map(x => `<option value="${x}" ${x === preset ? 'selected' : ''}>${x.replace('x', ' × ')}</option>`).join('')}
           <option value="" ${presets.includes(preset) ? '' : 'selected'}>Custom</option></select></label>` +
-        `<label>LED spacing (mm) <input data-pitch type="number" step="0.5" min="1" value="${Math.round((s.pitch ?? 0.01) * 10000) / 10}"></label>` +
+        `<label>Column spacing (mm, across) <input data-pitch type="number" step="0.5" min="1" value="${Math.round((s.pitch ?? 0.01) * 10000) / 10}"></label>` +
+        `<label>Row spacing (mm, down) <input data-rowpitch type="number" step="0.5" min="1" value="${Math.round((s.rowPitch ?? s.pitch ?? 0.01) * 10000) / 10}"></label>` +
         num('columns', 'Columns (per panel)', 1, 1) + num('rows', 'Rows (per panel)', 1, 1) +
         num('tilesX', 'Panels across', 1, 1) + num('tilesY', 'Panels down', 1, 1) +
         select('start', 'First LED', [['topLeft', 'Top left'], ['topRight', 'Top right'], ['bottomLeft', 'Bottom left'], ['bottomRight', 'Bottom right']]) +
@@ -451,6 +452,8 @@ function shapeEditor(box: HTMLElement, p: Plant, changed: () => void) {
   mmInput('[data-inner]', m => { s.width = m; });
   const pitch = box.querySelector<HTMLInputElement>('[data-pitch]');
   if (pitch) pitch.oninput = () => { const v = Number(pitch.value); if (v > 0) { s.pitch = v / 1000; done(); } };
+  const rowPitch = box.querySelector<HTMLInputElement>('[data-rowpitch]');
+  if (rowPitch) rowPitch.oninput = () => { const v = Number(rowPitch.value); if (v > 0) { s.rowPitch = v / 1000; done(); } };
   const cm = box.querySelector<HTMLSelectElement>('[data-countmode]');
   if (cm) cm.onchange = () => { s.perMetre = cm.value === 'm' ? 30 : null; done(true); };
   box.querySelectorAll<HTMLElement>('.pt').forEach(row => {

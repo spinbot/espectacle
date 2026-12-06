@@ -60,6 +60,8 @@
         <label class="slider">Brightness <input id="bri" type="range" min="0" max="255"></label>
         <label class="slider">Speed <input id="spd" type="range" min="0" max="255"></label>
         <label class="slider"><span id="scl-label">Scale</span> <input id="scl" type="range" min="0" max="255"></label>
+        <label id="during-row" class="field" hidden>While counting <input id="look-during" maxlength="64" placeholder="24 DAYS - or e.g. %d days until Christmas!"></label>
+        <p id="during-hint" class="hint" hidden>%d days · %D “24 days” (the clock on the last day) · %h, %m, %s hours, minutes, seconds · %t 05:12:09</p>
         <label id="text-row" class="field" hidden>Text <input id="look-text" maxlength="64" placeholder="Merry Christmas"></label>
         <div id="target-row" class="field" hidden>Count down to
           <div class="row"><input id="look-target" type="datetime-local"><button id="look-xmas" class="secondary">Christmas</button></div>
@@ -99,6 +101,7 @@
         <label>Yard scan <input id="vc-scan" type="range" min="0" max="0.6" step="0.01"></label>
         <label>LED glow <input id="vc-glow" type="range" min="1" max="5" step="0.1"></label>
         <label>Unlit LEDs <input id="vc-unlit" type="range" min="0" max="0.08" step="0.002"></label>
+        <label title="Higher keeps LEDs small and separate when you zoom in close">Detail <input id="vc-detail" type="range" min="1" max="10" step="0.5"></label>
         <button id="vc-move" class="secondary" aria-pressed="false" title="Drag props in the 3D view to move and turn them">Move props</button>
         <button id="vc-reset" class="secondary" title="Back to the whole yard">Reset view</button>
       </div>

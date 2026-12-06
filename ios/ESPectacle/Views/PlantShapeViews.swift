@@ -65,7 +65,8 @@ struct ShapeEditorSections: View {
                         Text("Custom").tag("\(shape.columns)x\(shape.rows)")
                     }
                 }
-                number("LED spacing (mm)", Binding(get: { shape.pitch * 1000 }, set: { shape.pitch = max($0, 1) / 1000 }), step: 0.5)
+                number("Column spacing (mm, across)", Binding(get: { shape.pitch * 1000 }, set: { shape.pitch = max($0, 1) / 1000 }), step: 0.5)
+                number("Row spacing (mm, down)", Binding(get: { (shape.rowPitch ?? shape.pitch) * 1000 }, set: { shape.rowPitch = max($0, 1) / 1000 }), step: 0.5)
                 whole("Columns (per panel)", $shape.columns)
                 whole("Rows (per panel)", $shape.rows)
                 whole("Panels across", $shape.tilesX)

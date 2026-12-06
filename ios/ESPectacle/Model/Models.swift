@@ -227,6 +227,7 @@ struct PlantShape: Codable, Equatable {
     // panel: matrix panels of rows x columns each, tiled tilesX x tilesY, chained from the start corner
     // along rows of panels; pitch = LED spacing in metres.
     var pitch: Float = 0.01
+    var rowPitch: Float? = nil  // panel: spacing between rows (down); nil = the same as `pitch` (across)
     var tilesX = 1
     var tilesY = 1
     // rings: `rows` concentric rings, the innermost `width` across (0 = one LED in the middle), each `ringGap`
@@ -278,6 +279,7 @@ struct PlantShape: Codable, Equatable {
         reverse = try c.decodeIfPresent(Bool.self, forKey: .reverse) ?? reverse
         if c.contains(.points) { points = try c.decodeIfPresent([ShapePoint].self, forKey: .points) ?? [] }
         pitch = try c.decodeIfPresent(Float.self, forKey: .pitch) ?? pitch
+        rowPitch = try c.decodeIfPresent(Float.self, forKey: .rowPitch)
         tilesX = try c.decodeIfPresent(Int.self, forKey: .tilesX) ?? tilesX
         tilesY = try c.decodeIfPresent(Int.self, forKey: .tilesY) ?? tilesY
         ringGap = try c.decodeIfPresent(Float.self, forKey: .ringGap) ?? ringGap
@@ -293,13 +295,16 @@ struct PlantShape: Codable, Equatable {
         try c.encode(vertical, forKey: .vertical); try c.encode(zigzag, forKey: .zigzag); try c.encode(spiral, forKey: .spiral)
         try c.encode(turns, forKey: .turns); try c.encode(flat, forKey: .flat); try c.encode(startAngle, forKey: .startAngle)
         try c.encode(clockwise, forKey: .clockwise); try c.encode(reverse, forKey: .reverse); try c.encode(points, forKey: .points)
-        if kind == .panel { try c.encode(pitch, forKey: .pitch); try c.encode(tilesX, forKey: .tilesX); try c.encode(tilesY, forKey: .tilesY) }
+        if kind == .panel {
+            try c.encode(pitch, forKey: .pitch); try c.encode(tilesX, forKey: .tilesX); try c.encode(tilesY, forKey: .tilesY)
+            try c.encodeIfPresent(rowPitch, forKey: .rowPitch)
+        }
         if kind == .rings { try c.encode(pitch, forKey: .pitch); try c.encode(ringGap, forKey: .ringGap); try c.encode(ringCounts, forKey: .ringCounts) }
     }
 
     private enum CodingKeys: String, CodingKey {
         case kind, count, perMetre, width, height, topWidth, rows, columns, start, vertical, zigzag, spiral, turns
-        case flat, startAngle, clockwise, reverse, points, pitch, tilesX, tilesY, ringGap, ringCounts
+        case flat, startAngle, clockwise, reverse, points, pitch, rowPitch, tilesX, tilesY, ringGap, ringCounts
     }
 }
 

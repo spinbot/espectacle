@@ -196,13 +196,14 @@ function matrixOrder(R: number, C: number, start: string, vertical: boolean, zig
 function panelPoints(s: PlantShape): P[] {
   const R = Math.max(1, Math.round(s.rows)), C = Math.max(1, Math.round(s.columns));
   const TX = Math.max(1, Math.round(s.tilesX ?? 1)), TY = Math.max(1, Math.round(s.tilesY ?? 1));
-  const pitch = Math.max(0.001, s.pitch ?? 0.01);
+  const pitch = Math.max(0.001, s.pitch ?? 0.01);                 // across: between columns
+  const rowPitch = Math.max(0.001, s.rowPitch ?? pitch);         // down: between rows
   const W = TX * C * pitch;
   const inPanel = matrixOrder(R, C, s.start, s.vertical, s.zigzag);
   const tiles = matrixOrder(TY, TX, s.start, false, false);       // panels: along each row of panels
   const out: P[] = [];
   for (const [tx, ty] of tiles) {
-    for (const [c, r] of inPanel) out.push([(tx * C + c + 0.5) * pitch - W / 2, (ty * R + r) * pitch, 0]);
+    for (const [c, r] of inPanel) out.push([(tx * C + c + 0.5) * pitch - W / 2, (ty * R + r) * rowPitch, 0]);
   }
   return out;
 }

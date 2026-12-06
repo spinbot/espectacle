@@ -92,8 +92,10 @@ export interface PlantShape {
   reverse: boolean;         // polyline: start at the last point
   points: { x: number; y: number; z: number }[];   // polyline corners, metres from the plant's origin
   // panel: LED matrix panels (e.g. 16x16, 8x32) of rows x columns each, tiled tilesX x tilesY,
-  // chained from the `start` corner along rows of panels; pitch = LED spacing in metres.
+  // chained from the `start` corner along rows of panels; pitch = LED spacing in metres (across, between columns).
   pitch?: number;
+  /** panel: spacing between rows in metres (down); missing = the same as `pitch`. */
+  rowPitch?: number | null;
   tilesX?: number;
   tilesY?: number;
   // rings: concentric rings (LED ring boards or rings of strip). `rows` rings, the innermost `width`

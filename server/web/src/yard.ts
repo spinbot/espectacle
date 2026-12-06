@@ -21,6 +21,12 @@ export class YardView {
   scanLevel = 0.15;
   glow = 1.6;
   unlitLevel = 0.012;
+  /**
+   * Detail (1..10): the biggest an LED dot may get on screen, so LEDs near the camera stay apart when you
+   * zoom in instead of merging into one blob. Far away they keep their real size.
+   */
+  private maxPx = { value: 16 };
+  private detailLevel = 3;
   private rings = new THREE.Group();
   private framed = false;
   /** The yard's front (degrees, see yardFront): which way the street is. */
@@ -153,16 +159,16 @@ export class YardView {
     this.ledColors = new THREE.BufferAttribute(new Float32Array(points.length * 3), 3);
     this.ledColors.setUsage(THREE.DynamicDrawUsage);
     g.setAttribute('color', this.ledColors);
-    const m = new THREE.PointsMaterial({
+    const m = this.capped(new THREE.PointsMaterial({
       size: 0.1, map: glowTexture(), vertexColors: true, transparent: true,
       blending: THREE.AdditiveBlending, depthWrite: false,
-    });
+    }), 1);
     this.leds = new THREE.Points(g, m);
     // A second, larger and fainter copy gives lit LEDs a glow that reads against the dark yard.
-    this.halo = new THREE.Points(g, new THREE.PointsMaterial({
+    this.halo = new THREE.Points(g, this.capped(new THREE.PointsMaterial({
       size: 0.45, map: glowTexture(), vertexColors: true, transparent: true, opacity: 0.3,
       blending: THREE.AdditiveBlending, depthWrite: false,
-    }));
+    }), 1.5));
     this.scene.add(this.halo, this.leds);
     this.ledPos = pos;
     this.points = points;
@@ -219,6 +225,25 @@ export class YardView {
     if (this.area) this.area.visible = false;
     this.camera.near = 0.005;                      // close enough to look at LEDs a centimetre apart
     this.camera.updateProjectionMatrix();
+  }
+
+  /** Detail 1..10 (see maxPx): higher keeps LEDs smaller on screen when you zoom in. */
+  get detail() { return this.detailLevel; }
+  set detail(v: number) {
+    this.detailLevel = Math.min(10, Math.max(1, v));
+    this.maxPx.value = (48 / this.detailLevel) * this.renderer.getPixelRatio();
+  }
+
+  /** Stops a dot material's dots growing past maxPx (times k) on screen, however close the camera gets. */
+  private capped(m: THREE.PointsMaterial, k: number) {
+    m.onBeforeCompile = sh => {
+      sh.uniforms.maxPx = this.maxPx;
+      sh.uniforms.capK = { value: k };
+      sh.vertexShader = 'uniform float maxPx;\nuniform float capK;\n' +
+        sh.vertexShader.replace('#include <worldpos_vertex>', 'gl_PointSize = min(gl_PointSize, maxPx * capK);\n#include <worldpos_vertex>');
+    };
+    m.customProgramCacheKey = () => 'capped' + k;
+    return m;
   }
 
   /** RGB 0..255 per LED, already scaled for brightness. Unlit LEDs stay faintly visible. */

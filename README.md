@@ -284,7 +284,10 @@ Effects 200+ draw a flat picture seen from the camera, like the 2D effects.
 
 - **Marquee**: scrolling text (8-pixel font; fits a panel's height at the middle text size; up to 64 characters).
 - **Countdown**: days to go, then hours:minutes:seconds on the last day, then your message (next
-  Christmas in the server's time zone unless you set a date).
+  Christmas in the server's time zone unless you set a date). Write your own text for while it counts, e.g.
+  `%d days until Christmas!`, with `%d` (days), `%D` ("24 days", "1 day", the clock on the last day), `%h`, `%m`,
+  `%s` (hours, minutes, seconds), `%t` (05:12:09) and `%%` for a percent sign. Needs the updated firmware;
+  older firmware shows the usual "24 DAYS" while counting.
 - **Video**: upload on the website (Look tab → Video → Upload); ffmpeg (in the Docker image) shrinks it
   to 64 px wide, 20 fps, first 2 minutes, looped. `GET/PUT/DELETE /api/media[/name]`.
 

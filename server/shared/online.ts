@@ -42,15 +42,34 @@ export function nextChristmas(now: number, timeZone: string): number {
   return now >= t + 86400000 ? zonedTime(y + 1, 12, 25, 0, 0, timeZone) : t;
 }
 
-/** "24 DAYS", "05:12:09" on the last day, then the message (default "MERRY CHRISTMAS"). */
-export function countdownText(target: number, now: number, after?: string | null): string {
+/**
+ * The countdown's text. `text` is "<while counting>\n<when it gets there>"; with no line break, text containing a %
+ * is the while-counting part, anything else the message at the end. While counting: the text with %d (days), %D
+ * ("24 days", "1 day", the clock on the last day), %h, %m, %s (hours 0-23, minutes, seconds), %t (HH:MM:SS) and %%
+ * filled in; by default "24 DAYS", then "05:12:09" on the last day. At the end: the message, by default "MERRY
+ * CHRISTMAS". Same as countdownText() in firmware/src/effects.cpp.
+ */
+export function countdownText(target: number, now: number, text?: string | null): string {
+  const { during, after } = splitCountdownText(text);
   const ms = target - now;
-  if (ms <= 0) return after?.length ? after : 'MERRY CHRISTMAS';
-  const days = Math.floor(ms / 86400000);
-  if (days >= 1) return `${days} DAY${days === 1 ? '' : 'S'}`;
-  const s = Math.floor(ms / 1000), two = (n: number) => String(n).padStart(2, '0');
-  return `${two(Math.floor(s / 3600))}:${two(Math.floor(s / 60) % 60)}:${two(s % 60)}`;
+  if (ms <= 0) return after || 'MERRY CHRISTMAS';
+  const sec = Math.floor(ms / 1000), days = Math.floor(sec / 86400), two = (n: number) => String(n).padStart(2, '0');
+  const clock = `${two(Math.floor(sec / 3600) % 24)}:${two(Math.floor(sec / 60) % 60)}:${two(sec % 60)}`;
+  if (!during) return days ? `${days} DAY${days === 1 ? '' : 'S'}` : clock;
+  return during.replace(/%(.)/g, (m, c: string) =>
+    c === 'd' ? String(days) : c === 'D' ? (days ? `${days} day${days === 1 ? '' : 's'}` : clock)
+      : c === 'h' ? String(Math.floor(sec / 3600) % 24) : c === 'm' ? two(Math.floor(sec / 60) % 60)
+      : c === 's' ? two(sec % 60) : c === 't' ? clock : c === '%' ? '%' : m);
 }
+
+/** A countdown's text as its two parts (see countdownText). */
+export function splitCountdownText(text?: string | null): { during: string; after: string } {
+  const t = text ?? '', nl = t.indexOf('\n');
+  return nl >= 0 ? { during: t.slice(0, nl), after: t.slice(nl + 1) } : t.includes('%') ? { during: t, after: '' } : { during: '', after: t };
+}
+
+/** The two parts back as one text (an empty while-counting part keeps the old single-message form). */
+export const joinCountdownText = (during: string, after: string) => (during ? `${during}\n${after}` : after);
 
 // 10-row bitmap font for ASCII 32..126: widths, then each column as a bit mask (bit 0 = top row).
 const FONT: { w: number[]; c: number[] } = {"w":[4,3,4,6,6,6,6,4,4,4,5,6,4,6,3,5,6,7,6,6,7,6,6,6,6,6,3,4,5,5,5,6,7,7,6,6,6,6,6,6,7,5,6,7,6,6,7,6,6,6,7,6,6,7,7,7,7,7,6,4,5,4,6,7,4,7,6,6,7,6,6,7,6,7,5,7,7,6,6,6,6,7,7,7,7,7,6,7,7,7,6,5,2,5,6],"c":[0,0,0,0,188,188,0,28,0,28,0,72,510,72,510,72,0,204,222,411,250,118,0,78,42,254,168,228,0,232,188,244,228,160,0,8,6,2,0,120,252,258,0,258,252,120,0,20,12,14,20,0,16,16,124,16,16,0,512,384,128,0,16,16,16,16,16,0,128,128,0,384,96,24,6,0,124,254,130,254,124,0,132,132,254,254,128,128,0,196,230,178,222,204,0,68,214,146,254,108,0,48,56,36,254,254,32,0,222,158,138,250,114,0,124,254,146,246,100,0,6,198,242,62,14,0,108,254,146,254,108,0,76,222,146,254,124,0,144,144,0,512,400,144,0,16,56,108,68,0,40,40,40,40,0,68,108,56,16,0,8,164,180,28,8,0,252,390,306,330,124,64,0,228,252,44,252,224,128,0,252,252,148,252,104,0,120,252,132,204,76,0,252,252,132,252,120,0,252,252,148,212,196,0,252,252,148,20,4,0,120,252,164,236,232,0,252,252,16,252,252,132,0,132,252,252,132,0,224,132,252,124,4,0,252,252,176,108,196,128,0,252,252,132,192,192,0,252,56,224,56,252,0,252,252,24,100,252,4,0,120,252,132,252,120,0,252,252,164,60,24,0,120,252,132,508,376,0,252,252,164,124,216,128,0,216,156,180,244,108,0,132,252,252,132,12,0,124,252,128,252,124,4,0,12,124,224,124,12,4,0,60,224,124,224,60,4,0,132,204,120,120,204,132,0,12,156,240,240,156,12,0,204,236,180,220,204,0,510,510,258,0,6,24,96,384,0,258,510,510,0,8,12,6,12,8,0,512,512,512,512,512,512,0,2,6,8,0,208,248,168,248,240,128,0,254,254,136,248,112,0,112,248,136,216,80,0,112,248,138,254,254,128,0,112,248,168,184,176,0,136,252,254,138,138,0,624,760,648,1008,504,8,0,254,254,8,248,240,0,136,136,250,250,128,128,0,520,520,1018,506,0,254,254,112,216,136,128,0,130,130,254,254,128,128,0,248,24,248,24,240,0,248,240,8,248,240,0,112,248,136,248,112,0,1016,1016,648,248,112,0,112,248,648,1008,1016,520,0,136,248,240,152,8,24,0,144,184,184,232,232,64,0,8,126,254,136,200,64,0,120,248,128,248,248,128,0,24,120,224,120,24,0,56,224,120,224,120,8,0,136,216,120,240,216,136,0,568,1016,384,248,56,8,0,216,232,184,216,200,0,16,252,494,258,0,508,0,258,494,252,16,0,16,8,24,16,8,0]};

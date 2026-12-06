@@ -105,14 +105,15 @@ enum ShapeGenerator {
     private static func panel(_ s: PlantShape) -> [SIMD3<Float>] {
         let rows = max(1, s.rows), cols = max(1, s.columns)
         let tx = max(1, s.tilesX), ty = max(1, s.tilesY)
-        let pitch = max(0.001, s.pitch)
+        let pitch = max(0.001, s.pitch)                    // across: between columns
+        let rowPitch = max(0.001, s.rowPitch ?? s.pitch)   // down: between rows
         let width = Float(tx * cols) * pitch
         let inPanel = matrixOrder(rows: rows, cols: cols, start: s.start, vertical: s.vertical, zigzag: s.zigzag)
         let tiles = matrixOrder(rows: ty, cols: tx, start: s.start, vertical: false, zigzag: false)
         var out: [SIMD3<Float>] = []
         for (px, py) in tiles {
             for (c, r) in inPanel {
-                out.append(SIMD3((Float(px * cols + c) + 0.5) * pitch - width / 2, Float(py * rows + r) * pitch, 0))
+                out.append(SIMD3((Float(px * cols + c) + 0.5) * pitch - width / 2, Float(py * rows + r) * rowPitch, 0))
             }
         }
         return out

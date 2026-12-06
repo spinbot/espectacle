@@ -11,6 +11,8 @@ import { LedEditor } from './ledit.js';
 import { PropMover } from './move.js';
 import { OnlineFrame, lookSource } from '../../shared/onlineframe.js';
 import { controllerText, countdownTargetSec, isTextFx, pictureBox } from '../../shared/textfx.js';
+import { joinCountdownText, splitCountdownText } from '../../shared/online.js';
+let countdownLook = false;   // the look's effect is Countdown: its text is two boxes
 import { mediaPicker, previewFrames } from './mediapicker.js';
 import { renderSchedules, pollScheduleStatus } from './schedule.js';
 import { renderSettings } from './settings.js';
@@ -98,14 +100,15 @@ async function load() {
 
 function viewControls() {
   const saved = (() => { try { return JSON.parse(localStorage.getItem('tl-view') ?? '{}'); } catch { return {}; } })();
-  const set = { scan: saved.scan ?? view.scanLevel, glow: saved.glow ?? view.glow, unlit: saved.unlit ?? view.unlitLevel };
+  const set = { scan: saved.scan ?? view.scanLevel, glow: saved.glow ?? view.glow, unlit: saved.unlit ?? view.unlitLevel, detail: saved.detail ?? view.detail };
   const apply = () => {
     view.setScanLevel(set.scan);
     view.glow = set.glow;
     view.unlitLevel = set.unlit;
+    view.detail = set.detail;
     try { localStorage.setItem('tl-view', JSON.stringify(set)); } catch { /* private window */ }
   };
-  for (const [id, key] of [['vc-scan', 'scan'], ['vc-glow', 'glow'], ['vc-unlit', 'unlit']] as const) {
+  for (const [id, key] of [['vc-scan', 'scan'], ['vc-glow', 'glow'], ['vc-unlit', 'unlit'], ['vc-detail', 'detail']] as const) {
     const el = $<HTMLInputElement>(id);
     el.value = String(set[key]);
     el.oninput = () => { set[key] = Number(el.value); apply(); };
@@ -293,7 +296,15 @@ function buildLookControls() {
   }
   $<HTMLInputElement>('look-target').onchange = ev => { look.target = fromLocalInput((ev.target as HTMLInputElement).value); lookChanged(true); };
   $('look-xmas').onclick = () => { look.target = null; lookChanged(); };
-  $<HTMLInputElement>('look-text').oninput = ev => { look.text = (ev.target as HTMLInputElement).value; lookChanged(true); };
+  $<HTMLInputElement>('look-text').oninput = ev => {
+    const v = (ev.target as HTMLInputElement).value;
+    look.text = countdownLook ? joinCountdownText($<HTMLInputElement>('look-during').value, v) : v;
+    lookChanged(true);
+  };
+  $<HTMLInputElement>('look-during').oninput = ev => {
+    look.text = joinCountdownText((ev.target as HTMLInputElement).value, $<HTMLInputElement>('look-text').value);
+    lookChanged(true);
+  };
   $<HTMLInputElement>('live').onchange = () => { if ($<HTMLInputElement>('live').checked) sendLive(); };
   $('load-look').onclick = () => { look = { ...data.state }; syncLookControls(); };
 }
@@ -347,7 +358,11 @@ function syncLookControls(keepDirPicker = false) {
   $<HTMLInputElement>('look-text').placeholder = e.usesTarget ? 'MERRY CHRISTMAS' : 'Merry Christmas';
   $('target-row').hidden = !e.usesTarget;
   if (document.activeElement !== $('look-target')) $<HTMLInputElement>('look-target').value = look.target ? toLocalInput(look.target) : '';
-  if ($<HTMLInputElement>('look-text').value !== (look.text ?? '')) $<HTMLInputElement>('look-text').value = look.text ?? '';
+  countdownLook = !!e.usesTarget;
+  $('during-row').hidden = $('during-hint').hidden = !e.usesTarget;
+  const parts = e.usesTarget ? splitCountdownText(look.text) : { during: '', after: look.text ?? '' };
+  if ($<HTMLInputElement>('look-text').value !== parts.after) $<HTMLInputElement>('look-text').value = parts.after;
+  if ($<HTMLInputElement>('look-during').value !== parts.during) $<HTMLInputElement>('look-during').value = parts.during;
   $('online-note').hidden = !e.online;
   $('text-note').hidden = !e.textFx;
   const mediaRow = $('media-row');
