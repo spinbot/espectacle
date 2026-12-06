@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.16.6
 
 - Fix: a custom countdown showed a "?" and then the "When it gets there" text straight away.
 
