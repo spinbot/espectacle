@@ -10,6 +10,8 @@ export interface LEDString {
   plantID?: UUID | null;
   /** LEDs that are always off and belong to no prop: [first, how many] (0-based), e.g. a lead-in run. */
   off?: [number, number][] | null;
+  /** Bit speed on the wire in kHz (400-800; missing = 800). Repeaters in some curtain lights need 650. */
+  khz?: number | null;
 }
 
 export interface Controller {

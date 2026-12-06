@@ -5,7 +5,7 @@ const esc = (s: string) => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<
 interface FirmwareFile { name: string; bytes: number; date: number; version: string | null; board: string | null; chip: string | null }
 interface Update { state: 'uploading' | 'restarting' | 'done' | 'failed'; progress: number; file: string; from: string | null; to: string | null; message: string | null }
 interface Device {
-  id: string; name: string; host: string; strings: { pin: number; count: number; order: string; off?: [number, number][] }[]; maxMilliamps: number; leds: number; online: boolean;
+  id: string; name: string; host: string; strings: { pin: number; count: number; order: string; off?: [number, number][]; khz?: number }[]; maxMilliamps: number; leds: number; online: boolean;
   info: Record<string, any> | null; update: Update | null; best: { name: string; version: string | null } | null;
   updateAvailable: boolean; compatible: string[];
 }
@@ -27,7 +27,10 @@ let boards: { ok: boolean; reason?: string; boards: { id: string; label: string 
 let form = { board: '', name: '', pin: '16', leds: '50' };
 
 // Setting up one controller (name, LED strings, current limit): the draft being edited.
-interface Draft { name: string; strings: { pin: number; count: number; order: string; off: [number, number][]; offText: string; offBad?: boolean }[]; amps: number }
+interface Draft { name: string; strings: { pin: number; count: number; order: string; off: [number, number][]; offText: string; offBad?: boolean; khz: number }[]; amps: number }
+
+/** Bit speeds to offer (kHz). */
+const SPEEDS: [number, string][] = [[800, '800 kHz (normal)'], [700, '700 kHz'], [650, '650 kHz (some curtain lights)'], [400, '400 kHz (old WS2811)']];
 let editing: { id: string; draft: Draft; saving: boolean; message: string } | null = null;
 let addHost = '';
 /** Colour orders: the usual ones first, then every other RGBW order (firmware 1.11+). */
@@ -103,7 +106,7 @@ export function renderDevices(box: HTMLElement) {
     hostInput.onkeydown = e => { if (e.key === 'Enter') void addByHost(); };
     box.querySelectorAll<HTMLButtonElement>('[data-setup]').forEach(b => b.onclick = () => {
       const d = devices.find(x => x.id === b.dataset.setup)!;
-      editing = { id: d.id, saving: false, message: '', draft: { name: d.name, strings: d.strings.map(s => ({ ...s, order: s.order ?? 'GRB', off: s.off ?? [], offText: formatOff(s.off) })), amps: (d.maxMilliamps ?? 0) / 1000 } };
+      editing = { id: d.id, saving: false, message: '', draft: { name: d.name, strings: d.strings.map(s => ({ ...s, order: s.order ?? 'GRB', off: s.off ?? [], offText: formatOff(s.off), khz: s.khz ?? 800 })), amps: (d.maxMilliamps ?? 0) / 1000 } };
       redraw();
     });
     wireSetup(devices);
@@ -254,18 +257,21 @@ export function renderDevices(box: HTMLElement) {
         <label class="field">LEDs <input data-s="count" type="number" min="1" max="1500" inputmode="numeric" value="${s.count}"></label>
         <label class="field">Colour order <select data-s="order">${ORDERS.map(o => `<option ${o === s.order ? 'selected' : ''}>${o}</option>`).join('')}</select></label>
         <button data-s-del class="secondary" title="Remove string ${k + 1}" aria-label="Remove string ${k + 1}" ${dr.strings.length < 2 ? 'disabled' : ''}>✕</button>
+        <label class="field off">Bit speed <select data-s="khz">${[...new Set([...SPEEDS.map(x => x[0]), s.khz])].map(v => `<option value="${v}" ${v === s.khz ? 'selected' : ''}>${esc(SPEEDS.find(x => x[0] === v)?.[1] ?? `${v} kHz`)}</option>`).join('')}</select></label>
         <label class="field off">Always off <span class="sub">${s.off.length ? `${offCount(s)} LEDs` : ''}</span>
           <input data-s="off" placeholder="none - e.g. 1-30, 100-120" value="${esc(s.offText)}" autocomplete="off"></label>
       </div>`).join('');
     const anyOff = dr.strings.some(s => s.off.length);
     const offNote = anyOff && d.info && !d.info.offLeds
       ? '<p class="hint warn-text">This controller\'s firmware doesn\'t know about LEDs that are always off yet: props and scans skip them already, but they only stay dark once it\'s updated (Update firmware).</p>' : '';
+    const khzNote = dr.strings.some(s => s.khz !== 800) && d.info && !d.info.khz
+      ? '<p class="hint warn-text">This controller\'s firmware always sends at 800 kHz; update it (Update firmware) to use another bit speed.</p>' : '';
     return `<div class="device setup on" data-setup-card="${d.id}">
       <div class="title"><span class="dot ${d.online ? 'on' : ''}"></span><b>Set up ${esc(d.name)}</b><span class="sub">${esc(d.host)}</span></div>
       <label class="field">Name <input data-s="name" maxlength="31" value="${esc(dr.name)}"></label>
       <div class="strings-head"><span>LED strings</span><span class="sub" data-s-total></span></div>
       <div class="srows">${rows}</div>
-      ${offNote}
+      ${offNote}${khzNote}
       ${dr.strings.length < 4 ? '<button data-s-add class="secondary">+ String</button>' : ''}
       <label class="field">Current limit in amps (0 = off) <input data-s="amps" type="number" min="0" max="60" step="0.25" inputmode="decimal" value="${dr.amps}"></label>
       <p class="sub">The controller dims everything to stay under this estimate. Set it a little below what its power supply gives.</p>
@@ -279,7 +285,8 @@ export function renderDevices(box: HTMLElement) {
       <p class="sub">WS2812B strips are usually GRB, WS2811 bullet pixels RGB, and SK6812 RGBW GRBW. If the colours look wrong, try
         another order. Moving a string to another pin keeps its prop's scan; if you change its LED count, the prop asks which LEDs changed.
         <b>Always off</b> LEDs (a lead-in run, LEDs hidden behind something) never light and belong to no prop: props wired over
-        them skip them. No rescan needed: props keep their LEDs' positions (ones switched back on go between their neighbours) and drawn shapes are redrawn.</p>
+        them skip them. <b>Bit speed</b>: leave it at 800 kHz unless LEDs after the first group show wrong colours or flicker (some curtain lights
+        with a small repeater board between groups need 650 kHz). No rescan needed: props keep their LEDs' positions (ones switched back on go between their neighbours) and drawn shapes are redrawn.</p>
     </div>`;
   }
 
@@ -291,8 +298,8 @@ export function renderDevices(box: HTMLElement) {
     const why = () => {
       const dr = e.draft, total = dr.strings.reduce((n, s) => n + (s.count || 0), 0), max = Number(d.info?.maxLeds) || 1500;
       const pins = dr.strings.map(s => s.pin);
-      const plain = (ss: { pin: number; count: number; order: string; off?: [number, number][] }[]) =>
-        ss.map(s => ({ pin: s.pin, count: s.count, order: s.order ?? 'GRB', off: s.off ?? [] }));
+      const plain = (ss: { pin: number; count: number; order: string; off?: [number, number][]; khz?: number }[]) =>
+        ss.map(s => ({ pin: s.pin, count: s.count, order: s.order ?? 'GRB', off: s.off ?? [], khz: s.khz ?? 800 }));
       const same = JSON.stringify({ n: dr.name, s: plain(dr.strings), a: dr.amps }) === JSON.stringify({ n: d.name, s: plain(d.strings), a: (d.maxMilliamps ?? 0) / 1000 });
       card.querySelector('[data-s-total]')!.textContent = `${total} of ${max} LEDs`;
       return !dr.name.trim() ? 'Give the controller a name.'
@@ -319,6 +326,7 @@ export function renderDevices(box: HTMLElement) {
           const s = e.draft.strings[Number(k)];
           if (f === 'pin' || f === 'count') s[f] = Math.round(Number(inp.value));
           else if (f === 'order') s.order = inp.value;
+          else if (f === 'khz') s.khz = Number(inp.value);
           if (f === 'off' || f === 'count') {
             if (f === 'off') s.offText = inp.value;
             const runs = parseOff(s.offText, s.count);
@@ -335,7 +343,7 @@ export function renderDevices(box: HTMLElement) {
     card.querySelector<HTMLButtonElement>('[data-s-add]')?.addEventListener('click', () => {
       const used = new Set(e.draft.strings.map(s => s.pin));
       const pins = ((d.info?.pins as number[] | undefined) ?? S2_PINS);
-      e.draft.strings.push({ pin: pins.find(p => !used.has(p) && p >= 16) ?? pins.find(p => !used.has(p)) ?? 17, count: 50, order: e.draft.strings[0]?.order ?? 'GRB', off: [], offText: '' });
+      e.draft.strings.push({ pin: pins.find(p => !used.has(p) && p >= 16) ?? pins.find(p => !used.has(p)) ?? 17, count: 50, order: e.draft.strings[0]?.order ?? 'GRB', off: [], offText: '', khz: 800 });
       redraw();
     });
     card.querySelector<HTMLButtonElement>('[data-s-cancel]')!.onclick = () => { editing = null; redraw(); };
@@ -349,7 +357,7 @@ export function renderDevices(box: HTMLElement) {
       try {
         await api(`/api/devices/${encodeURIComponent(d.id)}/config`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ name: e.draft.name.trim(), maxMilliamps: Math.round(e.draft.amps * 1000),
-            strings: e.draft.strings.map(s => ({ pin: s.pin, count: s.count, order: s.order, off: s.off })) }) });
+            strings: e.draft.strings.map(s => ({ pin: s.pin, count: s.count, order: s.order, off: s.off, khz: s.khz })) }) });
         editing = null;
         void refresh();
       } catch (err) { e.saving = false; e.message = `Couldn't save: ${(err as Error).message}`; redraw(); }

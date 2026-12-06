@@ -193,7 +193,7 @@ export function makeApp() {
         const info = controllers.status.get(c.id);
         const best = files.find(f => Firmware.suits(f, info).exact) ?? null;
         return {
-          id: c.id, name: c.name, host: c.host, maxMilliamps: c.maxMilliamps, strings: c.strings.map(s => ({ pin: s.pin, count: s.count, order: s.order, off: offRuns(s) })),
+          id: c.id, name: c.name, host: c.host, maxMilliamps: c.maxMilliamps, strings: c.strings.map(s => ({ pin: s.pin, count: s.count, order: s.order, off: offRuns(s), khz: s.khz ?? 800 })),
           leds: c.strings.reduce((n, s) => n + s.count, 0), online: !!info, info: info ?? null,
           update: firmware.updates.get(c.id) ?? null,
           best: best ? { name: best.name, version: best.version } : null,
@@ -238,10 +238,11 @@ export function makeApp() {
     const b = req.body ?? {};
     const name = String(b.name ?? '').trim().slice(0, 31);
     // `off`: LEDs that always stay dark and belong to no prop ([first, count] runs, 0-based).
-    const strings = Array.isArray(b.strings) ? b.strings.map((s: { pin: unknown; count: unknown; order: unknown; off?: unknown }) => {
+    const strings = Array.isArray(b.strings) ? b.strings.map((s: { pin: unknown; count: unknown; order: unknown; off?: unknown; khz?: unknown }) => {
       const count = Math.round(Number(s.count));
       const off = offRuns({ count, off: Array.isArray(s.off) ? (s.off as [number, number][]).slice(0, 8) : [] });
-      return { pin: Math.round(Number(s.pin)), count, order: String(s.order ?? 'GRB'), off };
+      const khz = Math.max(400, Math.min(800, Math.round(Number(s.khz) || 800)));   // bit speed
+      return { pin: Math.round(Number(s.pin)), count, order: String(s.order ?? 'GRB'), off, khz };
     }) : [];
     const maxMilliamps = Math.max(0, Math.min(60000, Math.round(Number(b.maxMilliamps) || 0)));
     if (!name) { res.status(400).json({ error: 'give it a name' }); return; }
@@ -255,8 +256,8 @@ export function makeApp() {
       if (cur) {
         cur.name = name;
         cur.maxMilliamps = maxMilliamps;
-        cur.strings = strings.map((s: { pin: number; count: number; order: string; off: [number, number][] }, i: number) =>
-          ({ pin: s.pin, count: s.count, order: s.order, plantID: cur.strings[i]?.plantID ?? null, ...(s.off.length ? { off: s.off } : {}) }));
+        cur.strings = strings.map((s: { pin: number; count: number; order: string; off: [number, number][]; khz: number }, i: number) =>
+          ({ pin: s.pin, count: s.count, order: s.order, plantID: cur.strings[i]?.plantID ?? null, ...(s.off.length ? { off: s.off } : {}), ...(s.khz !== 800 ? { khz: s.khz } : {}) }));
         // Props wired over LEDs that were switched off (or back on): their maps follow.
         const fit = refitProps(fresh.data, data);
         if (fit.redrawn.length || fit.trimmed.length) console.log(`always-off LEDs: redrew ${fit.redrawn.join(', ') || 'none'}; refitted ${fit.trimmed.join(', ') || 'none'}`);

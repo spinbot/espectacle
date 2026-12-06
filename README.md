@@ -447,6 +447,10 @@ this angle; LED positions and prop placements don't change.
   them. Changing them needs no rescan: props keep every remaining LED's position (LEDs switched back on
   are placed between their neighbours) and drawn shapes are redrawn over the real LEDs. Up to 8 ranges per
   string; the controller firmware needs updating to keep them dark.
+- **Bit speed** (per string, website Devices → Set up or the app's controller settings): 800 kHz suits almost
+  everything. Some curtain lights have a small repeater board between groups of LEDs that only passes data on at a
+  slower speed: if the first group is fine but later ones show wrong colours or flicker, choose 650 kHz. Those
+  repeaters also need a 5 V data signal, so put a 74AHCT125 level shifter between the controller and the curtain.
 - **LEDs on no prop stay dark** (needs the updated firmware): once a controller has its layout, only LEDs assigned to a
   prop light up. *Identify*, and a new controller that has no layout yet, still light every LED, so
   you can check the wiring.

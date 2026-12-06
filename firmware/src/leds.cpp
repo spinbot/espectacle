@@ -81,15 +81,17 @@ static rmt_channel_t rmtCh[MAX_STRINGS];
 static bool          rmtOn[MAX_STRINGS];
 static uint8_t       rmtPin[MAX_STRINGS];
 static uint32_t      lastSentUs = 0;
-static uint32_t      t0h, t0l, t1h, t1l;                  // WS2812 bit timings in RMT ticks
+// Each string's 0 and 1 bits as RMT pulses: highs of 400 / 800 ns, lows filling the bit at the string's speed.
+static rmt_item32_t  rmtBit[MAX_STRINGS][2];
 
 // Turns pixel bytes into RMT pulses as the channel needs them (called from the RMT interrupt).
 static void IRAM_ATTR rmtAdapter(const void *src, rmt_item32_t *dest, size_t srcSize, size_t wanted,
                                  size_t *translated, size_t *items) {
   if (!src || !dest) { *translated = 0; *items = 0; return; }
-  rmt_item32_t bit0, bit1;
-  bit0.duration0 = t0h; bit0.level0 = 1; bit0.duration1 = t0l; bit0.level1 = 0;
-  bit1.duration0 = t1h; bit1.level0 = 1; bit1.duration1 = t1l; bit1.level1 = 0;
+  void *ctx = nullptr;
+  rmt_translator_get_context(items, &ctx);
+  const rmt_item32_t *bits = ctx ? (const rmt_item32_t *)ctx : rmtBit[0];
+  rmt_item32_t bit0 = bits[0], bit1 = bits[1];
   const uint8_t *p = (const uint8_t *)src;
   size_t size = 0, num = 0;
   while (size < srcSize && num < wanted) {
@@ -132,12 +134,14 @@ static void outputStart() {
     c.tx_config.idle_output_en = true;
     if (rmt_config(&c) != ESP_OK || rmt_driver_install(ch, 0, 0) != ESP_OK) continue;
     rmt_translator_init(ch, rmtAdapter);
-    if (!t0h) {
-      uint32_t hz = 0;
-      rmt_get_counter_clock(ch, &hz);
-      float r = hz / 1e9f;
-      t0h = r * 400; t0l = r * 850; t1h = r * 800; t1l = r * 450;
-    }
+    uint32_t hz = 0;
+    rmt_get_counter_clock(ch, &hz);
+    float r = hz / 1e9f;
+    float bitNs = 1e6f / stringKhz(cfg.strings[s]);        // 1250 ns at 800 kHz, ~1540 ns at 650
+    rmt_item32_t &b0 = rmtBit[s][0], &b1 = rmtBit[s][1];
+    b0.duration0 = r * 400; b0.level0 = 1; b0.duration1 = r * (bitNs - 400); b0.level1 = 0;
+    b1.duration0 = r * 800; b1.level0 = 1; b1.duration1 = r * (bitNs - 800); b1.level1 = 0;
+    rmt_translator_set_context(ch, rmtBit[s]);
     rmtCh[s] = ch; rmtPin[s] = cfg.strings[s].pin; rmtOn[s] = true;
   }
 }

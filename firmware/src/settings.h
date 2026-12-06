@@ -18,7 +18,12 @@ struct StringCfg {
   // LEDs that are always off (a lead-in run, LEDs hidden behind something): first index and how many.
   uint8_t  nOff;
   uint16_t offStart[MAX_OFF], offCount[MAX_OFF];
+  // Bit speed on the wire in kHz (400-800; 0 = the usual 800). Some repeaters, e.g. in curtain lights, need 650.
+  uint16_t khz;
 };
+
+/** A string's bit speed in kHz. */
+inline uint16_t stringKhz(const StringCfg &c) { return c.khz >= 400 && c.khz <= 800 ? c.khz : 800; }
 
 /** Whether LED i of a string is one of its disabled LEDs. */
 inline bool stringLedOff(const StringCfg &c, uint16_t i) {

@@ -173,6 +173,8 @@ void settingsLoad() {
             if (a < 0 || a >= count || k < 1) continue;
             c.offStart[c.nOff] = a; c.offCount[c.nOff] = (uint16_t)(k < count - a ? k : count - a); c.nOff++;
           }
+          int khz = s["khz"] | 0;
+          c.khz = khz >= 400 && khz < 800 ? khz : 0;
           total += count;
         }
       }
@@ -215,6 +217,7 @@ void configSave() {
       JsonArray off = s["off"].to<JsonArray>();
       for (uint8_t k = 0; k < cfg.strings[i].nOff; k++) { JsonArray r = off.add<JsonArray>(); r.add(cfg.strings[i].offStart[k]); r.add(cfg.strings[i].offCount[k]); }
     }
+    if (cfg.strings[i].khz) s["khz"] = cfg.strings[i].khz;
   }
   File f = LittleFS.open("/config.json", "w");
   if (f) { serializeJson(d, f); f.close(); }

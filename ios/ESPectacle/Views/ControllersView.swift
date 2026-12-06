@@ -208,6 +208,12 @@ struct ControllerDetailView: View {
                     Picker("Colour order", selection: $s.order) {
                         ForEach(LEDString.orders, id: \.self) { Text($0).tag($0) }
                     }
+                    Picker("Bit speed", selection: Binding(get: { s.bitKhz }, set: { $s.wrappedValue.khz = $0 == 800 ? nil : $0 })) {
+                        ForEach(LEDString.speeds, id: \.khz) { Text($0.name).tag($0.khz) }
+                    }
+                    if s.bitKhz != 800, let info, info.khz != true {
+                        Text("Update this controller's firmware to use another bit speed.").font(.caption).foregroundStyle(.orange)
+                    }
                     OffLEDsField(string: $s, firmwareKeepsDark: info == nil || info?.offLeds == true)
                 }
             }
@@ -225,7 +231,7 @@ struct ControllerDetailView: View {
         } header: {
             Text("LED strings")
         } footer: {
-            Text("WS2812B strips are usually GRB; WS2811 bullet pixels are usually RGB. Use GRBW/RGBW for SK6812 with a white LED; other RGBW strips (e.g. WS2814) can use any order, such as WBRG (firmware 1.11+). If colours look wrong, try another order. Assign each string to a prop on the Props tab. Moving a string to another pin or controller keeps its prop's scan; if you change its LED count, the prop asks which LEDs were added or removed. Always-off LEDs (e.g. 1-30, 100-120) stay dark and belong to no prop: props skip them and keep their positions, so nothing needs scanning again.")
+            Text("WS2812B strips are usually GRB; WS2811 bullet pixels are usually RGB. Use GRBW/RGBW for SK6812 with a white LED; other RGBW strips (e.g. WS2814) can use any order, such as WBRG (firmware 1.11+). If colours look wrong, try another order. Assign each string to a prop on the Props tab. Moving a string to another pin or controller keeps its prop's scan; if you change its LED count, the prop asks which LEDs were added or removed. Leave the bit speed at 800 kHz unless LEDs after the first group show wrong colours or flicker (some curtain lights with a small repeater board between groups need 650 kHz). Always-off LEDs (e.g. 1-30, 100-120) stay dark and belong to no prop: props skip them and keep their positions, so nothing needs scanning again.")
         }
 
         Section {

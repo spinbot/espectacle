@@ -63,7 +63,7 @@ struct DeviceClient {
             "maxMilliamps": maxMilliamps,
             "strings": strings.map {
                 ["pin": $0.pin, "count": $0.count, "order": $0.order,
-                 "off": $0.offRuns.map { [$0.start, $0.count] }] as [String: Any]
+                 "off": $0.offRuns.map { [$0.start, $0.count] }, "khz": $0.bitKhz] as [String: Any]
             },
         ]
         let data = try await request("POST", "/api/config", json: body, timeout: 8)

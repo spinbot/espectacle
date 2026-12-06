@@ -100,6 +100,7 @@ final class TreeStore: ObservableObject {
         let strings = info.strings.map { s -> LEDString in
             var str = LEDString(pin: s.pin, count: s.count, order: s.order)
             if let off = s.off, !off.isEmpty { str.off = off }
+            if let khz = s.khz, khz != 800 { str.khz = khz }
             return str
         }
         data.controllers.append(Controller(id: info.id, name: info.name, host: h,

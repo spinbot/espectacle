@@ -193,7 +193,8 @@ static void handleInfo() {
   d["textFx"] = true;                  // draws Marquee, Countdown and messages itself (firmware 1.15+)
   d["zoneLooks"] = true;               // props can have their own looks: POST /api/zones (firmware 1.16+)
   d["zonesId"] = zoneLooksId;
-  d["offLeds"] = true;                 // strings can have LEDs that always stay dark ("off" in /api/config)
+  d["offLeds"] = true;
+  d["khz"] = true;                     // strings have a bit speed ("khz" in /api/config, 400-800)                 // strings can have LEDs that always stay dark ("off" in /api/config)
   JsonArray arr = d["strings"].to<JsonArray>();
   for (int i = 0; i < cfg.nStrings; i++) {
     JsonObject s = arr.add<JsonObject>();
@@ -204,6 +205,7 @@ static void handleInfo() {
       JsonArray off = s["off"].to<JsonArray>();
       for (uint8_t k = 0; k < cfg.strings[i].nOff; k++) { JsonArray r = off.add<JsonArray>(); r.add(cfg.strings[i].offStart[k]); r.add(cfg.strings[i].offCount[k]); }
     }
+    s["khz"] = stringKhz(cfg.strings[i]);
   }
   fillState(d["state"].to<JsonObject>());
   sendJson(200, d);
@@ -245,6 +247,10 @@ static void handleConfig() {
         if (a < 0 || a >= count || k < 1) return sendErr(400, "disabled range outside the string");
         c.offStart[c.nOff] = a; c.offCount[c.nOff] = (uint16_t)(k < count - a ? k : count - a); c.nOff++;
       }
+      // "khz": bit speed, 400-800 (default 800)
+      int khz = s["khz"] | 800;
+      if (khz < 400 || khz > 800) return sendErr(400, "bit speed must be 400-800 kHz");
+      c.khz = khz == 800 ? 0 : khz;
     }
     if (n.nStrings == 0) return sendErr(400, "at least one string required");
   }

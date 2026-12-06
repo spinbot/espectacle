@@ -9,6 +9,8 @@ struct LEDString: Codable, Identifiable, Equatable {
     var plantID: UUID?          // which plant this string decorates (app-side only)
     /// LEDs that are always off: [first, count] runs, 0-based. They belong to no prop; updated firmware keeps them dark.
     var off: [[Int]]? = nil
+    /// Bit speed on the wire in kHz (400-800; nil = 800). Repeaters in some curtain lights need 650.
+    var khz: Int? = nil
 
     /// The usual orders first, then every other RGBW order (firmware 1.11+ accepts any of them).
     static let orders: [String] = {
@@ -26,7 +28,7 @@ struct LEDString: Codable, Identifiable, Equatable {
     /// reports its own list (`DeviceInfo.pins`), which is used instead – e.g. for ESP32-S3 boards.
     static let validPins: [Int] = Array(1...18) + [21] + Array(33...45)
 
-    private enum CodingKeys: String, CodingKey { case pin, count, order, plantID, off }
+    private enum CodingKeys: String, CodingKey { case pin, count, order, plantID, off, khz }
 
     /// The always-off runs sorted, merged and clipped to the string. Mirrors offRuns() in server/shared/layout.ts.
     var offRuns: [(start: Int, count: Int)] {
@@ -47,6 +49,11 @@ struct LEDString: Codable, Identifiable, Equatable {
     }
 
     var offCount: Int { offRuns.reduce(0) { $0 + $1.count } }
+
+    /// The bit speed to send at (kHz).
+    var bitKhz: Int { (khz ?? 800).clamped(to: 400...800) }
+    static let speeds: [(khz: Int, name: String)] = [(800, "800 kHz (normal)"), (700, "700 kHz"),
+                                                     (650, "650 kHz (some curtain lights)"), (400, "400 kHz (old WS2811)")]
 
     /// "1-30, 100-120" (1-based, inclusive, as people count LEDs) -> runs; nil when it can't be read.
     static func parseOff(_ text: String, count: Int) -> [[Int]]? {
@@ -381,6 +388,7 @@ struct DeviceInfo: Codable {
         var count: Int
         var order: String
         var off: [[Int]]?
+        var khz: Int?
     }
     var id: String
     var name: String
@@ -403,6 +411,7 @@ struct DeviceInfo: Codable {
     var ddp: Bool?              // xLights (DDP) is driving the LEDs right now
     var chip: String?           // e.g. "ESP32-S3", firmware 1.5+
     var offLeds: Bool?          // firmware keeps always-off LEDs dark
+    var khz: Bool?              // firmware can send strings at other bit speeds
     var psram: Int?             // bytes
     var pins: [Int]?            // GPIOs this controller allows for LED data, firmware 1.5+
 
