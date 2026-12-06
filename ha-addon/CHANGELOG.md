@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.16.7
 
 - Text is centred vertically on its letters (it used to sit high, leaving more space below). Needs the updated controller firmware.
 - Text effects and messages can use a thin font (Font: Bold / Thin) as well as the bold one. Needs the updated controller firmware.
