@@ -3,6 +3,7 @@ import type { AppData, Plant, PlantPart, PlantShape, ShapeKind } from '../../sha
 import { mapIsCurrent, ledCountOf, ledOwners, stringsOf, fitMap, reverseMap } from '../../shared/layout.js';
 import { SHAPE_NAMES, newShape, shapeMap, RING_PRESETS, ringCounts } from '../../shared/shapes.js';
 import { uuid } from '../../shared/show.js';
+import { ownLookEditor } from './ownlook.js';
 
 export interface PlantsHost {
   data(): AppData;
@@ -100,6 +101,7 @@ function plantCard(p: Plant, index: number, host: PlantsHost, rerender: () => vo
     <div data-shape></div>
     <div data-wiring></div>
     <div data-ledit-wrap></div>
+    <div data-ownlook></div>
     <div class="row actions"><button data-clone>Clone</button><button data-delete class="danger">Delete</button></div>`;
   let renderWiringStatus = () => {};
   const refresh = () => {
@@ -266,6 +268,7 @@ function plantCard(p: Plant, index: number, host: PlantsHost, rerender: () => vo
     };
   };
   renderLedit();
+  ownLookEditor(el.querySelector<HTMLElement>('[data-ownlook]')!, p);
 
   el.querySelector<HTMLButtonElement>('[data-clone]')!.onclick = () => {
     const copy: Plant = JSON.parse(JSON.stringify(p));

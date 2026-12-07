@@ -274,31 +274,41 @@ bool ledsMessageActive() {
 }
 
 // Text pictures without a box from the sender: measured over this controller's LEDs (one picture per
-// context: the whole look, or each zone of a show).
+// context: the whole look, each zone of a show, or each prop with its own look).
 static void measureTextBoxes(bool show) {
-  int n = show ? MAX_ZONES : 1;
+  // The context each zone's LEDs are drawn with, and which box (k) it gathers: its zone, or MAX_ZONES for
+  // the main look's single picture.
+  FxCtx *ctx[MAX_ZONES];
+  uint8_t key[MAX_ZONES];
   bool any = false;
-  for (int z = 0; z < n; z++) if (!zoneCtx[z].dark && zoneCtx[z].needBox && zoneCtx[z].textSlot >= 0) any = true;
+  for (int z = 0; z < MAX_ZONES; z++) {
+    bool own = (ownMask >> z) & 1;                       // (only set outside shows, or in a scene)
+    ctx[z] = show ? &zoneCtx[z] : own ? &ownCtx[z] : &zoneCtx[0];
+    key[z] = (show || own) ? z : MAX_ZONES;
+    if (!ctx[z]->dark && ctx[z]->needBox && ctx[z]->textSlot >= 0) any = true;
+  }
   if (!any) return;
-  int32_t box[MAX_ZONES][4];
-  for (int z = 0; z < n; z++) { box[z][0] = box[z][2] = 32767; box[z][1] = box[z][3] = -32767; }
+  int32_t box[MAX_ZONES + 1][4];
+  for (int k = 0; k <= MAX_ZONES; k++) { box[k][0] = box[k][2] = 32767; box[k][1] = box[k][3] = -32767; }
   for (uint16_t i = 0; i < total; i++) {
     if (geo[i].zone == OTHER_ZONE) continue;
-    if (!show && geo[i].zone < MAX_ZONES && ((ownMask >> geo[i].zone) & 1)) continue;   // not in the main look's picture
-    int z = show ? (geo[i].zone < MAX_ZONES ? geo[i].zone : 0) : 0;
-    FxCtx &c = zoneCtx[z];
+    int z = geo[i].zone < MAX_ZONES ? geo[i].zone : 0;
+    FxCtx &c = *ctx[z];
     if (c.dark || !c.needBox || c.textSlot < 0) continue;
     int32_t a, b;
     fxPictureXY(c, geo[i], a, b);
-    if (a < box[z][0]) box[z][0] = a;
-    if (a > box[z][1]) box[z][1] = a;
-    if (b < box[z][2]) box[z][2] = b;
-    if (b > box[z][3]) box[z][3] = b;
+    int32_t *bx = box[key[z]];
+    if (a < bx[0]) bx[0] = a;
+    if (a > bx[1]) bx[1] = a;
+    if (b < bx[2]) bx[2] = b;
+    if (b > bx[3]) bx[3] = b;
   }
-  for (int z = 0; z < n; z++) {
-    FxCtx &c = zoneCtx[z];
-    if (!c.dark && c.needBox && c.textSlot >= 0) fxTextBox(c, c.fit, box[z][0], box[z][1], box[z][2], box[z][3]);
+  for (int z = 0; z < MAX_ZONES; z++) {                   // each show zone or prop with its own look
+    FxCtx &c = *ctx[z];
+    if (key[z] != MAX_ZONES && !c.dark && c.needBox && c.textSlot >= 0) fxTextBox(c, c.fit, box[z][0], box[z][1], box[z][2], box[z][3]);
   }
+  FxCtx &m = zoneCtx[0];                                  // the main look
+  if (!show && !m.dark && m.needBox && m.textSlot >= 0) fxTextBox(m, m.fit, box[MAX_ZONES][0], box[MAX_ZONES][1], box[MAX_ZONES][2], box[MAX_ZONES][3]);
 }
 
 // The message's picture for each of its plants (from the street, like the server draws it).
@@ -342,16 +352,25 @@ static void renderFrame() {
   const uint8_t *overlay = ddpOverlay();  // messages from the server: drawn over everything
   bool message = ledsMessageActive();     // ... or drawn here (firmware 1.15+)
   bool off = false;
-  // Props with their own look (firmware 1.16+): each gets its own context, the rest follow st.
+  // Props with their own look (firmware 1.16+): each gets its own context, the rest follow st (or a scene:
+  // the normal look made of tracks, which they stay out of too; a show takes over everything).
   ownMask = 0;
   bool ownLit = false;
-  if (!show && !showBlackedOut()) {
+  if ((!show || showIsScene()) && !showBlackedOut()) {
     for (int z = 0; z < MAX_ZONES && z < ZONE_LOOKS; z++) {
       const ZoneLook &l = zoneLooks[z];
       if (!l.set || z == OTHER_ZONE) continue;
       ownMask |= 1UL << z;
       if (l.on && l.bri) {
         FxParams q = {l.fx, l.pal, l.bri, l.scl, fxRateFromSpeed(l.spd), l.c1, l.c2, 0, 0, 0, 0, nullptr};
+        FxText tx;                          // Marquee / Countdown on this prop (zoneText)
+        if (fxIsText(l.fx)) {
+          tx.text = l.text ? l.text : "";
+          tx.target = l.target;
+          for (int k = 0; k < 4; k++) tx.box[k] = l.box[k];
+          tx.wallMs = nowMs();
+          q.tx = &tx;
+        }
         fxPrepare(ownCtx[z], q, nowMs());
         ownLit = true;
       } else {
@@ -390,7 +409,7 @@ static void renderFrame() {
   const uint8_t *layer = ddpLayer();      // online effects (streamed by the server)
   for (uint16_t i = 0; i < total; i++) {
     uint8_t zi = geo[i].zone < MAX_ZONES ? geo[i].zone : 0;
-    const FxCtx &c = show ? zoneCtx[zi] : ((ownMask >> zi) & 1) ? ownCtx[zi] : zoneCtx[0];
+    const FxCtx &c = ((ownMask >> zi) & 1) ? ownCtx[zi] : show ? zoneCtx[zi] : zoneCtx[0];
     uint32_t col = 0;
     if (!c.dark && !off) {
       if (fxUsesLayer(c)) col = layer ? ((uint32_t)layer[i * 3] << 16) | ((uint32_t)layer[i * 3 + 1] << 8) | layer[i * 3 + 2] : 0;

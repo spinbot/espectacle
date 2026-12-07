@@ -1,5 +1,6 @@
-// Runs the schedules (shared/schedule.ts): during a schedule's window, plays its shows on the real lights
-// one after another, looping; when the window ends, turns the lights off or back to the normal look.
+// Runs the schedules (shared/schedule.ts): during a schedule's window, plays its shows and scenes on the
+// real lights one after another, looping; when the window ends, turns the lights off or back to the normal
+// look. The normal look can be a scene (shared/scene.ts): then it plays that, outside schedules and shows.
 // Does what the app's ShowPlayer does (geometry, compile, upload, start every controller at the same
 // moment). With a Home Assistant speaker set up (speakers.ts), it plays the show's music there and lines
 // the lights up with where the speaker says the song is.
@@ -9,6 +10,7 @@ import { compileShow, normaliseShow, showsOf, type Show, type Segment } from '..
 import { activeSchedule, nextStart, type Schedule, type ScheduleStatus } from '../shared/schedule.js';
 import { Controllers, request } from './controllers.js';
 import { segmentTexts } from '../shared/textfx.js';
+import { findScene, sceneAsShow, scenesOf, SCENE_SECONDS, type Scene } from '../shared/scene.js';
 import type { Streamer } from './streamer.js';
 import type { Speakers } from './speakers.js';
 
@@ -51,7 +53,9 @@ export class Scheduler {
   private activeId: string | null = null;
   // `plain` for every controller; `text` (29-integer segments with the texts) for those that draw text
   // effects themselves (firmware 1.15+), when the show has any.
-  private current: { show: Show; plain: ShowUpload; text: ShowUpload | null; t0: number; endsAt: number } | null = null;
+  private current: { show: Show; plain: ShowUpload; text: ShowUpload | null; t0: number; endsAt: number; scene?: boolean } | null = null;
+  /** The normal look's scene playing now (outside schedules and shows): its id and upload. */
+  private normal: { id: string; upload: number } | null = null;
   private pausedId: string | null = null;      // "stop for now": this window stays off until it ends
   private manual: Show | null = null;          // a show started by hand (Home Assistant, API): plays once
   private online = new Set<string>();
@@ -120,7 +124,7 @@ export class Scheduler {
     return {
       enabled: !!settings?.enabled,
       active: active ? { id: active.id, name: active.name } : null,
-      show: this.current ? { id: this.current.show.id, name: this.current.show.name, startedAt: this.current.t0, endsAt: this.current.endsAt } : null,
+      show: this.current && !this.normal ? { id: this.current.show.id, name: this.current.show.name, startedAt: this.current.t0, endsAt: this.current.endsAt } : null,
       manual: !!this.manual,
       next: this.nextCache.value,
       pausedUntilEnd: !!this.pausedId && this.pausedId === activeSchedule(settings, new Date())?.id,
@@ -199,6 +203,7 @@ export class Scheduler {
       clearTimeout(this.showTimer);
       this.manual = show;
       this.current = null;
+      this.normal = null;
       await this.startShow(normaliseShow(show));
       this.afterShow(() => { void this.manualEnded(); });
     } finally {
@@ -221,8 +226,8 @@ export class Scheduler {
     this.stopMusic();
     const data = this.project();
     if (activeSchedule(data.schedule, new Date())) { this.activeId = null; await this.tick(); return; }
-    // keepZones: props with their own look (Home Assistant) go back to it, not to the main look.
-    await Promise.allSettled(data.controllers.map(c => request(c.host, 'POST', '/api/state', { ...this.controllers.stateBody(data.state), keepZones: true })));
+    // The normal look (its scene, or the plain look; props with their own look go back to it).
+    await this.showNormalLook();
   }
 
   private async waitIdle() {
@@ -243,9 +248,12 @@ export class Scheduler {
         if (this.activeId) {
           const old = data.schedule?.items.find(x => x.id === this.activeId);
           await this.finish(old ?? null);
+          return;
         }
+        await this.keepNormal();
         return;
       }
+      this.normal = null;
       if (s.id !== this.activeId) {
         this.activeId = s.id;
         this.current = null;
@@ -255,23 +263,110 @@ export class Scheduler {
       }
       if (!this.current) { await this.next(s); return; }
 
-      // Controllers that have come back (e.g. after a power cut) join the show where it is.
-      const back = data.controllers.filter(c => this.controllers.status.has(c.id) && !this.online.has(c.id));
-      this.online = new Set(data.controllers.filter(c => this.controllers.status.has(c.id)).map(c => c.id));
-      if (back.length && this.current.endsAt - Date.now() > 3000) {
-        const layout = computeLayout(data);
-        for (const c of back) {
-          try {
-            await this.sendGeometry(c.id, c.host, layout);
-            const up = this.uploadFor(c.id, this.current);
-            await this.load(c.id, c.host, up);
-            await this.play(c.host, up.id, this.current.t0);
-          } catch (e) { console.error(`scheduler: ${c.name}:`, e); }
-        }
-      }
+      await this.rejoin(data);
     } finally {
       this.busy = false;
     }
+  }
+
+  /** Controllers that have come back (e.g. after a power cut) join the show or scene where it is. */
+  private async rejoin(data: AppData) {
+    const cur = this.current;
+    const back = data.controllers.filter(c => this.controllers.status.has(c.id) && !this.online.has(c.id));
+    this.online = new Set(data.controllers.filter(c => this.controllers.status.has(c.id)).map(c => c.id));
+    if (!cur || !back.length || cur.endsAt - Date.now() <= 3000) return;
+    const layout = computeLayout(data);
+    for (const c of back) {
+      try {
+        await this.sendGeometry(c.id, c.host, layout);
+        const up = this.uploadFor(c.id, cur);
+        if (cur.scene) await request(c.host, 'POST', '/api/state', { ...this.controllers.stateBody(data.state), keepZones: true }, 3000);
+        await this.load(c.id, c.host, up);
+        await this.play(c.host, up.id, cur.t0, cur.scene);
+      } catch (e) { console.error(`scheduler: ${c.name}:`, e); }
+    }
+  }
+
+  // ---------- the normal look ----------
+
+  /** A scene is on the lights as the normal look. */
+  get playingNormalScene() { return !!this.normal; }
+
+  /** The normal look's scene, when it has one and the lights are on. */
+  private normalScene(data = this.project()): Scene | undefined {
+    return data.state.on !== false ? findScene(data, data.state.scene) : undefined;
+  }
+
+  /**
+   * Puts the normal look on the lights (after a schedule or show, or when it changed): its scene, or the
+   * plain look. keepZones: props with their own look keep it.
+   */
+  async showNormalLook() {
+    await this.waitIdle();
+    if (this.activeId || this.manual) return;           // it comes back when they end
+    this.busy = true;
+    try { await this.applyNormal(true); } finally { this.busy = false; }
+  }
+
+  /** The normal look changed (a save, Home Assistant): put it on the lights if a scene is involved. */
+  async lookChanged() {
+    if (!this.normal && !this.normalScene()) return;     // a plain look: the app / website send it themselves
+    await this.showNormalLook();
+  }
+
+  private async applyNormal(force: boolean) {
+    const data = this.project();
+    const sc = this.normalScene(data);
+    const body = { ...this.controllers.stateBody(data.state), keepZones: true };
+    if (!sc) {
+      if (this.normal && this.current?.scene) this.streamer?.stopShow();
+      const was = this.normal;
+      this.normal = null;
+      if (this.current?.scene) this.current = null;
+      if (was || force) await Promise.allSettled(data.controllers.map(c => request(c.host, 'POST', '/api/state', body, 3000)));
+      return;
+    }
+    // Brightness and power (and the props' own looks) go with the plain look; then the scene, carrying on
+    // where it was when it's the same one.
+    const same = this.normal?.id === sc.id && this.current?.scene && this.current.show.id === sc.id;
+    const cur = same ? this.current! : null;
+    await Promise.allSettled(data.controllers.filter(c => this.controllers.status.has(c.id)).map(c => request(c.host, 'POST', '/api/state', body, 3000)));
+    if (cur && this.normal?.upload === this.sceneUploadId(sc, data)) {
+      await Promise.allSettled(data.controllers.filter(c => this.controllers.status.has(c.id))
+        .map(c => this.play(c.host, this.uploadFor(c.id, cur).id, cur.t0, true)));
+      return;
+    }
+    const started = await this.startShow(sceneAsShow(sc), { scene: true, seconds: SCENE_SECONDS - 300 });
+    this.normal = { id: sc.id, upload: started.plain.id };
+    this.afterShow(() => { void this.showNormalLook(); });      // a fresh start before it runs out
+  }
+
+  /** Checks the normal look's scene is the one playing (it was edited, chosen, or taken off). */
+  private async keepNormal() {
+    if (this.manual) return;
+    const data = this.project();
+    const sc = this.normalScene(data);
+    if (!sc) { if (this.normal) await this.applyNormal(false); return; }
+    if (!this.normal || this.normal.id !== sc.id || this.normal.upload !== this.sceneUploadId(sc, data)) { await this.applyNormal(false); return; }
+    await this.rejoin(data);
+  }
+
+  /** The id a scene's upload gets as it is now (so an edit is noticed). */
+  private uploadIds = new WeakMap<AppData, Map<string, number>>();
+  private sceneUploadId(sc: Scene, data: AppData): number {
+    let m = this.uploadIds.get(data);
+    if (!m) this.uploadIds.set(data, m = new Map());
+    const known = m.get(sc.id);
+    if (known != null) return known;
+    const id = this.computeSceneUploadId(sc, data);
+    m.set(sc.id, id);
+    return id;
+  }
+  private computeSceneUploadId(sc: Scene, data: AppData): number {
+    const layout = computeLayout(data);
+    const segs = compileShow(sceneAsShow(sc), data.plants, zoneOfPlantAt, OTHER_ZONE, layout.groupFrame);
+    const withDir = segs.some(x => x.dir);
+    return fnv(segs.map(x => segmentInts(x, withDir)).flat());
   }
 
   /** The window has ended (or was paused): lights off or back to the normal look. */
@@ -286,26 +381,40 @@ export class Scheduler {
     if (!was && !s) return;
     const data = this.project();
     console.log(`scheduler: "${s?.name ?? 'schedule'}" ended`);
-    await Promise.allSettled(data.controllers.map(c => s?.after === 'look'
-      ? request(c.host, 'POST', '/api/state', { ...this.controllers.stateBody(data.state), keepZones: true })
-      : request(c.host, 'POST', '/api/show/stop?dark=1')));
+    this.normal = null;
+    if (s?.after === 'look') await this.applyNormal(true);
+    else await Promise.allSettled(data.controllers.map(c => request(c.host, 'POST', '/api/show/stop?dark=1')));
   }
 
   /** Plays the schedule's next show (after the current one, looping). */
   private async next(s: Schedule) {
     clearTimeout(this.showTimer);
     const data = this.project();
-    const shows = showsOf(data);
-    const list = s.shows.map(id => shows.find(x => x.id === id)).filter((x): x is Show => !!x && x.duration > 0);
-    if (!list.length) { this.message = 'None of this schedule\'s shows exist any more.'; return; }
+    const shows = showsOf(data), scenes = scenesOf(data);
+    type Item = { id: string; show?: Show; scene?: Scene };
+    const list = s.shows.map((id): Item | null => {
+      const show = shows.find(x => x.id === id);
+      if (show) return show.duration > 0 ? { id, show } : null;
+      const scene = scenes.find(x => x.id === id);
+      return scene ? { id, scene } : null;
+    }).filter((x): x is Item => !!x);
+    if (!list.length) { this.message = 'None of this schedule\'s shows or scenes exist any more.'; return; }
     const at = this.current ? list.findIndex(x => x.id === this.current!.show.id) : -1;
-    const show = normaliseShow(list[(at + 1) % list.length]);
-    await this.startShow(show);
+    const item = list[(at + 1) % list.length];
+    this.normal = null;
+    if (item.scene) {
+      // A scene on its own holds the whole window (started afresh before it runs out); in a list, it plays
+      // for the schedule's scene time.
+      const seconds = list.length === 1 ? SCENE_SECONDS - 300 : Math.max(0.5, s.sceneMinutes ?? 10) * 60;
+      await this.startShow(sceneAsShow(item.scene), { scene: true, seconds });
+    } else {
+      await this.startShow(normaliseShow(item.show!));
+    }
     this.afterShow(() => { void this.advance(s.id); });
   }
 
   /** Compiles, loads and starts one show on every ready controller, and its music on the speaker. */
-  private async startShow(show: Show) {
+  private async startShow(show: Show, opts: { scene?: boolean; seconds?: number } = {}) {
     this.realignTimers.forEach(clearTimeout);
     this.realignTimers = [];
     const data = this.project();
@@ -313,7 +422,7 @@ export class Scheduler {
     const segs = compileShow(show, data.plants, zoneOfPlantAt, OTHER_ZONE, layout.groupFrame);
     if (!segs.length) {
       this.message = `"${show.name}" is empty.`;
-      this.current = { show, plain: { id: 0, ints: [], per: 19 }, text: null, t0: Date.now(), endsAt: Date.now() + 5000 };
+      this.current = { show, plain: { id: 0, ints: [], per: 19 }, text: null, t0: Date.now(), endsAt: Date.now() + 5000, scene: opts.scene };
       this.stopMusic();
       return this.current;
     }
@@ -337,7 +446,7 @@ export class Scheduler {
     this.message = old.length ? `${old.map(c => c.name).join(', ')} need${old.length === 1 ? 's' : ''} firmware ${needs.join('.')} or later for "${show.name}".` : null;
     const ready = online.filter(c => !old.includes(c));
 
-    const cur = { show, plain: { id, ints, per: withDir ? 23 : 19 }, text, t0: 0, endsAt: 0 };
+    const cur = { show, plain: { id, ints, per: withDir ? 23 : 19 }, text, t0: 0, endsAt: 0, scene: opts.scene };
     await Promise.allSettled(ready.map(async c => {
       await this.sendGeometry(c.id, c.host, layout);
       await this.load(c.id, c.host, this.uploadFor(c.id, cur));
@@ -356,12 +465,13 @@ export class Scheduler {
         console.error('scheduler:', m);
       }
     } else this.stopMusic();
-    cur.endsAt = cur.t0 + show.duration * 1000;
+    cur.endsAt = cur.t0 + (opts.seconds ?? show.duration) * 1000;
     this.current = cur;
     // Its online clips: video for everyone, text only for controllers that don't draw it themselves.
     this.streamer?.playShow(show, cur.t0, text ? new Set(ready.filter(c => this.controllers.drawsText(c.id)).map(c => c.id)) : undefined);
-    await Promise.allSettled(ready.map(c => this.play(c.host, this.uploadFor(c.id, cur).id, cur.t0)));
-    console.log(`scheduler: playing "${show.name}" (${Math.round(show.duration)} s) on ${ready.length} controller(s)${song ? ' with music' : ''}`);
+    await Promise.allSettled(ready.map(c => this.play(c.host, this.uploadFor(c.id, cur).id, cur.t0, opts.scene)));
+    console.log(opts.scene ? `scheduler: showing the scene "${show.name}" on ${ready.length} controller(s)`
+      : `scheduler: playing "${show.name}" (${Math.round(show.duration)} s) on ${ready.length} controller(s)${song ? ' with music' : ''}`);
     if (song) for (const at of REALIGN_MS) this.realignTimers.push(setTimeout(() => { void this.realign(cur, song!, ready.map(c => c.id)); }, at));
     return cur;
   }
@@ -381,7 +491,7 @@ export class Scheduler {
     cur.endsAt = t0 + cur.show.duration * 1000;
     const data = this.project();
     await Promise.allSettled(data.controllers.filter(c => ids.includes(c.id))
-      .map(c => this.play(c.host, this.uploadFor(c.id, cur).id, t0)));
+      .map(c => this.play(c.host, this.uploadFor(c.id, cur).id, t0, cur.scene)));
     this.streamer?.retime(t0);
   }
 
@@ -412,13 +522,16 @@ export class Scheduler {
     }
   }
 
-  /** Starts the loaded show so that show time 0 is at wall-clock `t0` (measured against its uptime clock). */
-  private async play(host: string, id: number, t0: number) {
+  /**
+   * Starts the loaded show so that show time 0 is at wall-clock `t0` (measured against its uptime clock).
+   * scene: it loops instead of ending, and props with their own look keep it (firmware with "scenes").
+   */
+  private async play(host: string, id: number, t0: number, scene?: boolean) {
     const a = Date.now();
     const r = await request(host, 'GET', '/api/time', undefined, 2000) as { up: number };
     const b = Date.now();
     const start = Math.round(r.up + (t0 - (a + b) / 2));
-    await request(host, 'POST', '/api/show/play', { id, start }, 2000);
+    await request(host, 'POST', '/api/show/play', scene ? { id, start, scene: true } : { id, start }, 2000);
   }
 
   /** Sends the LED geometry (as the app does) when the controller's copy is out of date. */

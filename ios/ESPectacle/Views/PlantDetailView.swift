@@ -179,6 +179,8 @@ struct PlantDetailView: View {
             Text("Where the centre of the prop's base is, in metres from any fixed point you choose (a corner of the yard, or the first prop). Looking at the yard from the front, X runs to the right and Z comes towards you. The prop's own front is where you stood for the first scan pass; positive rotation turns that front to the right.")
         }
 
+        OwnLookSection(plantID: plantID)
+
         Section {
             Button {
                 store.clonePlant(plantID)

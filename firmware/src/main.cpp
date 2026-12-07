@@ -192,6 +192,8 @@ static void handleInfo() {
   d["ntp"] = ntpSynced;
   d["textFx"] = true;                  // draws Marquee, Countdown and messages itself (firmware 1.15+)
   d["zoneLooks"] = true;               // props can have their own looks: POST /api/zones (firmware 1.16+)
+  d["zoneText"] = true;                // ... fixed ones, and Marquee / Countdown on them
+  d["scenes"] = true;                  // POST /api/show/play {"scene": true} loops (the normal look as a scene)
   d["zonesId"] = zoneLooksId;
   d["offLeds"] = true;
   d["khz"] = true;                     // strings have a bit speed ("khz" in /api/config, 400-800)                 // strings can have LEDs that always stay dark ("off" in /api/config)
@@ -307,7 +309,7 @@ static void handleStatePost() {
   if (d.containsKey("text") || d["fx"].is<int>()) stateTextFrom(d.as<JsonVariantConst>());
   applyClock(d);
   // A plain look change sets every prop; the server restoring the look after a show keeps the props' own.
-  if (!(d["keepZones"] | false)) zonesClear();
+  if (!(d["keepZones"] | false)) zonesClear(true);   // (fixed ones stay)
   if (scanActive()) scanSet(false);
   showStop();             // changing the look from the app overrides a playing show
   showBlackout(false);
@@ -315,7 +317,8 @@ static void handleStatePost() {
   handleStateGet();
 }
 
-// POST /api/zones {"zones": [[zone, on, fx, pal, bri, spd, scl, c1, c2], ...], "zonesId": n}: props' own
+// POST /api/zones {"zones": [[zone, on, fx, pal, bri, spd, scl, c1, c2, flags, text, target, a0, a1, b0, b1],
+// ...], "zonesId": n} (see statejson.h; everything after c2 is optional): props' own
 // looks (firmware 1.16+), replacing any set before; zones not listed follow the main look. bri is a share
 // of the master brightness. An empty list clears them. Doesn't stop a playing show (shows take over
 // everything; the props' looks come back after it).
@@ -493,13 +496,14 @@ static void handleShowGet() {
   sendJson(200, d);
 }
 
-// POST /api/show/play {"id":<show id>,"start":<uptime ms at show time 0>}
+// POST /api/show/play {"id":<show id>,"start":<uptime ms at show time 0>[,"scene":true]} - scene: the normal
+// look, made of tracks (loops instead of ending; props with their own look keep it)
 static void handleShowPlay() {
   JsonDocument d;
   if (!readBody(d)) return;
   if (!showCount() || d["id"].as<uint32_t>() != showId()) return sendErr(409, "show not loaded");
   if (scanActive()) scanSet(false);
-  showPlay(d["start"].as<long long>());
+  showPlay(d["start"].as<long long>(), d["scene"] | false);
   sendOk();
 }
 

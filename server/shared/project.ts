@@ -36,6 +36,7 @@ export interface LightState {
   text?: string | null;      // online effects: marquee text
   media?: string | null;     //   video file
   target?: number | null;    //   countdown to (wall-clock ms); null = next Christmas
+  scene?: string | null;     // the normal look is this scene (see scene.ts) instead of one effect
 }
 
 /** 0 unknown, 1 interpolated, 2 lidar, 3 triangulated */
@@ -142,6 +143,7 @@ export interface AppData {
   yard?: YardSettings | null;
   schedule?: ScheduleSettings | null;
   shows: unknown[];
+  scenes?: unknown[];        // see scene.ts
   [key: string]: unknown;
 }
 

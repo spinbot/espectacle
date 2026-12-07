@@ -3,6 +3,7 @@
 import type { LightState } from '../shared/project.js';
 import { ALL_EFFECTS, PALETTES, fxInfo } from '../shared/catalog.js';
 import { showsOf } from '../shared/show.js';
+import { findScene, scenesOf } from '../shared/scene.js';
 import { textFont, withFont } from '../shared/online.js';
 import type { Storage } from './storage.js';
 import type { Controllers } from './controllers.js';
@@ -19,10 +20,14 @@ export interface LookUpdate {
   rgb?: [number, number, number];     // colour 1 (also switches to the Custom palette for palette effects)
   spd?: number; scl?: number;
   text?: string; media?: string; target?: number | null;
+  scene?: string | null;             // a scene (name or id) as the normal look; null: one effect again
 }
 
-/** A prop's own look (Home Assistant per-prop lights); follow: back on the main look. */
-export interface PropUpdate extends LookUpdate { follow?: boolean }
+/**
+ * A prop's own look (Home Assistant per-prop lights); follow: back on the main look; fixed: kept when the
+ * main look changes; font (0 bold, 1 thin) for its text.
+ */
+export interface PropUpdate extends LookUpdate { follow?: boolean; fixed?: boolean; font?: number }
 
 /** The effect name that puts a prop back on the main look (in Home Assistant's effect list). */
 export const FOLLOW = 'Same as all lights';
@@ -52,6 +57,8 @@ export class Actions {
       effect: fxInfo(s.fx)?.name ?? String(s.fx),
       rgb: [(s.c1 >> 16) & 255, (s.c1 >> 8) & 255, s.c1 & 255] as [number, number, number],
       text: s.text == null ? null : textFont(s.text).body,
+      scene: findScene(d, s.scene)?.name ?? null,
+      scenes: scenesOf(d).map(x => x.name),
       show: playing,
       showManual: !!st.manual,
       schedule: st.active?.name ?? null,
@@ -60,8 +67,10 @@ export class Actions {
       shows: showsOf(d).map(x => x.name),
       props: this.propLooks.props().map(p => {
         const e = this.propLooks.effective(p.id, s);
+        const t = textFont(e.text);
         return { id: p.id, name: p.name, own: e.own, on: e.on, bri: e.bri, effect: e.own ? fxInfo(e.fx)?.name ?? String(e.fx) : FOLLOW,
-          rgb: [(e.c1 >> 16) & 255, (e.c1 >> 8) & 255, e.c1 & 255] as [number, number, number] };
+          rgb: [(e.c1 >> 16) & 255, (e.c1 >> 8) & 255, e.c1 & 255] as [number, number, number],
+          fixed: !!e.fixed, text: e.own ? t.body : null, font: t.font, target: e.own ? e.target ?? null : null };
       }),
     };
   }
@@ -88,12 +97,13 @@ export class Actions {
     const main = this.storage.get().data.state;
     const { own: _, ...cur } = this.propLooks.effective(p.id, main);
     const l: PropLook = { ...cur };
-    if (propEffect(l.fx) == null) l.fx = 0;                  // following a text or video look: start from Solid
+    if (!this.propLooks.own(p.id)) { l.fixed = false; l.text = null; l.target = null; }   // starting from the main look
+    if (propEffect(l.fx) == null) l.fx = 0;                  // following a video look: start from Solid
     if (u.on !== undefined) l.on = !!u.on;
     if (u.bri !== undefined) l.bri = clamp(Math.round(u.bri), 0, 255);
     if (u.effect !== undefined) {
       const fx = propEffect(u.effect);
-      if (fx == null) throw new Error(`"${u.effect}" can't run on one prop (text and video effects only run on all lights)`);
+      if (fx == null) throw new Error(`"${u.effect}" can't run on one prop (video only runs on all lights)`);
       l.fx = fx;
     }
     if (u.pal !== undefined) {
@@ -106,7 +116,35 @@ export class Actions {
     }
     if (u.spd !== undefined) l.spd = clamp(Math.round(u.spd), 0, 255);
     if (u.scl !== undefined) l.scl = clamp(Math.round(u.scl), 0, 255);
+    if (u.fixed !== undefined) l.fixed = !!u.fixed;
+    const t = textFont(l.text);
+    if (u.text !== undefined || u.font !== undefined) {
+      l.text = withFont(u.font !== undefined ? (u.font ? 1 : 0) : t.font, u.text !== undefined ? String(u.text ?? '') : t.body) || null;
+    }
+    if (u.target !== undefined) l.target = u.target;
     if (l.on && !l.bri) l.bri = 255;
+    await this.propLooks.set(p.id, l);
+    return this.state();
+  }
+
+  /**
+   * Sets a prop's whole own look (the website and the app; null: back on the main look). Checked and
+   * clamped; fixed unless it says otherwise.
+   */
+  async putPropLook(nameOrId: string, b: Partial<PropLook> | null) {
+    const p = this.prop(nameOrId);
+    if (!b) { await this.propLooks.set(p.id, null); return this.state(); }
+    const fx = propEffect(Number(b.fx ?? 0));
+    if (fx == null) throw new Error(`effect ${b.fx} can't run on one prop`);
+    const n = (v: unknown, d: number) => clamp(Math.round(Number(v ?? d)) || 0, 0, 255);
+    const col = (v: unknown, d: number) => (Number(v ?? d) >>> 0) & 0xffffff;
+    const l: PropLook = {
+      on: b.on !== false, fx, pal: clamp(Math.round(Number(b.pal ?? 1)) || 0, 0, PALETTES.length - 1),
+      bri: n(b.bri, 255), spd: n(b.spd, 96), scl: n(b.scl, 128), c1: col(b.c1, 0xff0000), c2: col(b.c2, 0x00a000),
+      fixed: b.fixed !== false,
+      text: typeof b.text === 'string' && b.text ? b.text : null,
+      target: typeof b.target === 'number' ? b.target : null,
+    };
     await this.propLooks.set(p.id, l);
     return this.state();
   }
@@ -123,6 +161,12 @@ export class Actions {
         : ALL_EFFECTS.find(x => x.name.toLowerCase() === String(u.effect).trim().toLowerCase());
       if (!e) throw new Error(`unknown effect "${u.effect}"`);
       s.fx = e.id;
+      s.scene = null;                     // one effect for everything again
+    }
+    if (u.scene !== undefined) {
+      const sc = u.scene ? findScene(data, u.scene) : undefined;
+      if (u.scene && !sc) throw new Error(`no scene called "${u.scene}"`);
+      s.scene = sc?.id ?? null;
     }
     if (u.pal !== undefined) {
       const p = typeof u.pal === 'number' ? PALETTES[u.pal] : PALETTES.find(x => x.name.toLowerCase() === String(u.pal).toLowerCase());
@@ -142,8 +186,12 @@ export class Actions {
     await this.propLooks.clear();         // the main look is for every prop (the controllers clear theirs too)
     const saved = await this.storage.put(data, env.revision, true);
     if (saved) this.announce();
-    this.streamer.setLive(s);
-    await this.controllers.setState(s);
+    if (s.scene || this.scheduler.playingNormalScene) {
+      await this.scheduler.showNormalLook();      // the scene (or back from one) – unless a schedule or show is on
+    } else {
+      this.streamer.setLive(s);
+      await this.controllers.setState(s);
+    }
     this.changed();
     return this.state();
   }

@@ -58,9 +58,9 @@ const timeZone = () => settings.get().timeZone !== 'UTC' ? settings.get().timeZo
 const streamer = new Streamer(() => storage.get().data, media, timeZone, controllers);
 const speakers = new Speakers(settings);
 const scheduler = new Scheduler(() => storage.get().data, controllers, streamer, speakers);
-const propLooks = new PropLooks(dataDir, () => storage.get().data, controllers);
+const propLooks = new PropLooks(dataDir, () => storage.get().data, controllers, () => timeZone());
 const actions = new Actions(storage, controllers, scheduler, streamer, settings, () => announce(), propLooks);
-const homeAssistant = new HomeAssistant(settings, actions);
+const homeAssistant = new HomeAssistant(settings, actions, timeZone);
 
 // Browsers watching for changes (Server-Sent Events): told the new revision when anyone saves.
 const watchers = new Set<express.Response>();
@@ -126,10 +126,14 @@ export function makeApp() {
       return;
     }
     const before = JSON.stringify(storage.get().data.state);
+    const scenesBefore = JSON.stringify(storage.get().data.scenes ?? []);
     const saved = await storage.put(data as AppData, Number(baseRevision), force === true);
     if (!saved) { res.status(409).json({ error: 'conflict', ...storage.get() }); return; }
     // The look was changed (website or app): it's for every prop again, as on the controllers.
-    if (JSON.stringify((data as AppData).state) !== before) void propLooks.clear();
+    const lookChanged = JSON.stringify((data as AppData).state) !== before;
+    if (lookChanged) void propLooks.clear();
+    // A scene as the normal look: the server puts it on the lights (chosen, edited, brightness or power).
+    if (lookChanged || JSON.stringify((data as AppData).scenes ?? []) !== scenesBefore) void scheduler.lookChanged();
     res.json({ revision: saved.revision, updated: saved.updated });
     announce();
     scheduler.poke();
@@ -415,6 +419,9 @@ export function makeApp() {
   app.post('/api/ha/show/stop', act(() => actions.stopShow()));
   app.post('/api/ha/prop', express.json(), act(b => actions.setPropLook(String(b.prop ?? b.name ?? b.id ?? ''), b)));
   app.post('/api/ha/props/follow', act(async () => { await propLooks.followAll(); return actions.state(); }));
+  // Props' fixed looks (the website's and the app's prop settings): GET all, PUT {prop, look} (look null: back on the main look).
+  app.get('/api/props/looks', (_req, res) => { res.json({ looks: propLooks.fixedLooks(), own: Object.fromEntries(propLooks.props().map(p => [p.id, propLooks.own(p.id) ?? null])) }); });
+  app.put('/api/props/look', express.json(), act(b => actions.putPropLook(String(b.prop ?? ''), b.look ?? null)));
   app.post('/api/ha/schedules', express.json(), act(b => actions.setSchedules(b.enabled !== false)));
 
   // ---- music on a Home Assistant speaker ----

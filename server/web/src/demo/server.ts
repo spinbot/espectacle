@@ -3,7 +3,8 @@
 // Installed before the website's own code runs (see ../demo.ts); nothing else in the website changes.
 import type { AppData, ProjectEnvelope } from '../../../shared/project.js';
 import { activeSchedule, nextStart } from '../../../shared/schedule.js';
-import { offRuns } from '../../../shared/layout.js';
+import { offRuns, mapIsCurrent } from '../../../shared/layout.js';
+import { fxInfo } from '../../../shared/catalog.js';
 import { refitProps } from '../../../shared/offleds.js';
 import { demoArea, demoProject, DEMO_CONTROLLERS, DEMO_FOUND } from './seed.js';
 import { gunzip, gzip, readTar, writeTar } from './tar.js';
@@ -100,6 +101,8 @@ function info(c: AppData['controllers'][number]) {
     pins: S2_PINS, maxLeds: 1500, maxStrings: 4, maxMilliamps: c.maxMilliamps, ota: true, ddp: true, up: Date.now() - started + 3 * 3600e3,
     ssid: 'Demo WiFi', rssi: -52 - (c.id.charCodeAt(c.id.length - 1) % 9) };
 }
+
+const propLooks = new Map<string, any>();      // props' fixed looks
 
 // ---- requests ----
 type Reply = { status?: number; json?: unknown; body?: BodyInit | null; type?: string };
@@ -218,6 +221,33 @@ async function handle(method: string, path: string, init?: RequestInit): Promise
     if (u.build && !u.build.wifiPassword && u.build.wifiSsid === cur.build.wifiSsid) next.build.wifiPassword = cur.build.wifiPassword;
     store('settings', JSON.stringify(next));
     return ok(publicSettings());
+  }
+  // Props' fixed looks (kept in this browser tab only)
+  if (p === '/api/props/looks') {
+    const d = envelope().data;
+    const eligible = d.plants.filter((pl, i) => i < 30 && mapIsCurrent(d, pl));
+    return ok({ looks: Object.fromEntries(propLooks), own: Object.fromEntries(eligible.map(pl => [pl.id, propLooks.get(pl.id) ?? null])) });
+  }
+  if (p === '/api/props/look' && method === 'PUT') {
+    const b = await bodyJson(init);
+    if (b.look) propLooks.set(String(b.prop), { ...b.look, fixed: true }); else propLooks.delete(String(b.prop));
+    return ok({});
+  }
+  if (p === '/api/props/follow' || p === '/api/ha/props/follow') { propLooks.clear(); return ok({}); }
+  if (p === '/api/ha/state') {
+    const d = envelope().data;
+    return ok({ props: d.plants.filter(pl => propLooks.has(pl.id)).map(pl => {
+      const l = propLooks.get(pl.id)!;
+      return { id: pl.id, name: pl.name, own: true, fixed: true, on: l.on, effect: fxInfo(l.fx)?.name ?? String(l.fx) };
+    }) });
+  }
+  if (p === '/api/ha/look' && method === 'POST') {           // the lights' power and scene (Look tab)
+    const b = await bodyJson(init);
+    const cur = envelope();
+    if (typeof b.on === 'boolean') cur.data.state.on = b.on;
+    if (b.scene !== undefined) cur.data.state.scene = b.scene || null;     // a scene as the normal look
+    saveEnvelope(cur.data);
+    return ok({});
   }
   if (p.startsWith('/api/ha/')) return ok();
   if (p === '/api/speakers') return ok({ addon: false, players: [], error: 'Speakers need a real ESPectacle server – this is the demo.' });

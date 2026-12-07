@@ -31,6 +31,7 @@
         <button data-tab="look" class="active" role="tab"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg><span>Look</span></button>
         <button data-tab="plants" role="tab"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l6 9h-3l4 6H5l4-6H6z"/><path d="M12 17v5"/></svg><span>Props</span></button>
         <button data-tab="shows" role="tab"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18M8 14h5M8 10v9"/></svg><span>Shows</span></button>
+        <button data-tab="scenes" role="tab"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg><span>Scenes</span></button>
         <button data-tab="schedule" role="tab"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span>Schedule</span></button>
         <button data-tab="devices" role="tab"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg><span>Devices</span></button>
         <button data-tab="settings" role="tab"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg><span>Settings</span></button>
@@ -38,6 +39,16 @@
       <h2 id="tab-title" class="tab-title">Look</h2>
 
       <section id="tab-look" class="tab">
+        <div class="power">
+          <label class="toggle"><input id="power" type="checkbox"> <b>Lights on</b></label>
+          <p class="hint">Switches the real lights' normal look on or off (as the app's Power does). Off, only props
+            that always show their own look stay lit (Props tab → the prop → Own look). Schedules that end with
+            <i>back to the normal look</i> come back to this.</p>
+        </div>
+        <label class="field">Scene <select id="look-scene"></select></label>
+        <p id="scene-note" class="hint" hidden></p>
+        <p id="prop-looks" class="hint warn-note" hidden></p>
+        <div id="look-effect">
         <p class="hint">Choose the everyday look for the whole display: an effect, its colours, brightness and speed.
           It plays in the 3D view; tick <b>Also show on the real lights</b> to send each change to the controllers as
           you go. They keep it until a show or schedule takes over.</p>
@@ -46,7 +57,6 @@
           <button id="load-look" class="secondary">Use the lights' current look</button>
           <p id="live-status" class="hint"></p>
         </div>
-        <p id="prop-looks" class="hint warn-note" hidden></p>
         <div id="effects" class="effect-grid"></div>
         <div id="palette-row">
           <h2>Palette</h2>
@@ -70,6 +80,7 @@
         <p id="online-note" class="hint" hidden>Online effect: drawn by the server and streamed to the lights, so it only runs while the server is on.</p>
         <p id="text-note" class="hint" hidden>The controllers draw the text themselves (firmware 1.15 or later), so it keeps going without the server. Older firmware gets it streamed by the server while it is running.</p>
         <div id="dir-row"></div>
+        </div>
       </section>
 
       <section id="tab-plants" class="tab" hidden>
@@ -78,6 +89,8 @@
       </section>
 
       <section id="tab-shows" class="tab" hidden></section>
+
+      <section id="tab-scenes" class="tab" hidden></section>
 
       <section id="tab-schedule" class="tab" hidden></section>
 

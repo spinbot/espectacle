@@ -7,6 +7,9 @@ import { EFFECTS, ALL_EFFECTS, PALETTES, rateFromSpeed, dirVector, hasDirSetting
 import type { AppData, LightState } from '../../shared/project.js';
 import { dirPicker, onDirArrow, onLookThrough, showDirArrow } from './dirpicker.js';
 import { renderPlants } from './plants.js';
+import { ownZoneFrames, refreshLooks } from './ownlook.js';
+import { renderScenes, editingScene, sceneZoneFrames } from './scenes.js';
+import { findScene, scenesOf } from '../../shared/scene.js';
 import { LedEditor } from './ledit.js';
 import { PropMover } from './move.js';
 import { OnlineFrame, lookSource } from '../../shared/onlineframe.js';
@@ -66,6 +69,8 @@ async function load() {
   data = env.data;
   revision = env.revision;
   look = { ...data.state };
+  setupPower();
+  setupScenePicker();
   if (!fx) {
     fx = await Effects.load();
     online = new OnlineFrame();
@@ -143,7 +148,33 @@ function closeShow() {
 }
 
 /** After the project was swapped for a newer copy (another device, or a conflict). */
+// ---- the lights' power (the stored normal look's on/off, as the app's Power and Home Assistant's light) ----
+function syncPower() {
+  const el = $<HTMLInputElement>('power');
+  if (document.activeElement !== el) el.checked = data.state.on !== false;
+}
+function setupPower() {
+  const el = $<HTMLInputElement>('power');
+  el.onchange = async () => {
+    const on = el.checked;
+    try {
+      const r = await fetch('/api/ha/look', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ on }) });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? `${r.status}`);
+      data.state.on = on;                        // (the server saved it too; its new revision follows)
+      look.on = on;
+    } catch (e) {
+      el.checked = !on;
+      alert(`Couldn't switch the lights ${on ? 'on' : 'off'}: ${(e as Error).message}`);
+    }
+  };
+  syncPower();
+}
+
 function projectReplaced() {
+  syncPower();
+  syncScenePicker();
+  if (!$('tab-scenes').hidden && !$('tab-scenes').contains(document.activeElement)) buildScenes();
   mover?.reset();
   if (editor) editor.refresh(); else showList();
   if (!$('tab-schedule').hidden) buildSchedule();
@@ -218,12 +249,13 @@ function sendProjected(frames: { id: string; rgb: Uint8Array }[]) {
 }
 
 let lastFrame = 0;
+const pageStart = Date.now();
 function tick(t: number) {
   requestAnimationFrame(tick);
   if (t - lastFrame >= 24 && ledCount) {     // ~40 fps, like the controllers
     lastFrame = t;
     const rgb = new Float32Array(ledCount * 3);
-    const scale = look.on ? look.bri / 255 : 0;
+    const scale = look.on && data.state.on !== false ? look.bri / 255 : 0;   // (Lights on off: only props' own looks)
     const now = Date.now();                    // controllers animate from the shared wall clock too
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
     const p = { fx: look.fx, pal: look.pal, bri: 255, scl: look.scl, rate: rateFromSpeed(look.spd), c1: look.c1, c2: look.c2, dir: lookDir(),
@@ -235,26 +267,47 @@ function tick(t: number) {
       fx.setZones(editor.zonesNow());
     }
     const showScale = (data.state.bri ?? 255) / 255;
+    // A scene: the one open on the Scenes tab, or the normal look's (outside the show editor).
+    const sceneShown = editor ? null : (!$('tab-scenes').hidden ? editingScene(data) : null)
+      ?? (data.state.on !== false ? findScene(data, data.state.scene) ?? null : null);
+    const sceneFrames = sceneShown ? sceneZoneFrames(sceneShown, data, layout, now - pageStart) : null;
     // Streamed effects (video) are drawn here as the server would draw them.
-    const lsAll = editor ? null : lookSource(look, now, tz);
+    const lsAll = editor || sceneFrames ? null : lookSource(look, now, tz);
     const ls = lsAll && !isTextFx(lsAll.params.fx) ? lsAll : null;
     const sources = editor ? editor.onlineNow() : ls ? [ls] : [];
     const onl = sources.length ? online.render(sources, previewFrames) : null;
+    // Props with a fixed look of their own (outside the show editor): drawn over the main look.
+    const own = editor ? [] : ownZoneFrames(data, layout, now, tz);
+    const ownZones = new Set(own.map(z => z.zone));
     const projecting = !!editor?.projecting;
     const frames: { id: string; rgb: Uint8Array }[] = [];
     for (const [ci, c] of packed.entries()) {
       if (!c.geo.length) continue;
-      let out = editor ? fx.renderZones(c.geo, c.base) : fx.render(c.geo, p, now, c.base, FRAME_YARD);
+      if (sceneFrames) fx.setZones(sceneFrames);
+      let out = editor || sceneFrames ? fx.renderZones(c.geo, c.base) : fx.render(c.geo, p, now, c.base, FRAME_YARD);
+      let ownLed: Uint8Array | null = null;          // 1: this LED is on a prop with its own look
+      if (own.length) {
+        out = out.slice();
+        fx.setZones(own);                            // (after the main look, which can use the same text slots)
+        const zo = fx.renderZones(c.geo, c.base);
+        ownLed = new Uint8Array(c.geo.length / 16);
+        for (let i = 0; i < ownLed.length; i++) {
+          if (!ownZones.has(c.geo[i * 16 + 14])) continue;
+          ownLed[i] = 1;
+          out[i * 3] = zo[i * 3]; out[i * 3 + 1] = zo[i * 3 + 1]; out[i * 3 + 2] = zo[i * 3 + 2];
+        }
+      }
       const om = onl?.mask[ci], orgb = onl?.rgb[ci];
       if (om && orgb) {
         out = out.slice();
-        for (let i = 0; i < om.length && i * 3 < out.length; i++) if (om[i]) { out[i * 3] = orgb[i * 3]; out[i * 3 + 1] = orgb[i * 3 + 1]; out[i * 3 + 2] = orgb[i * 3 + 2]; }
+        for (let i = 0; i < om.length && i * 3 < out.length; i++) if (om[i] && !ownLed?.[i]) { out[i * 3] = orgb[i * 3]; out[i * 3 + 1] = orgb[i * 3 + 1]; out[i * 3 + 2] = orgb[i * 3 + 2]; }
       }
       if (projecting) frames.push({ id: layout.controllers[ci].id, rgb: out.slice() });   // (the controller applies its own brightness)
-      const k = editor ? showScale : scale;
+      const k0 = editor || sceneFrames ? showScale : scale, kOwn = (look.bri ?? 255) / 255;
       for (let i = 0; i < c.ledSlots.length; i++) {
         const s = c.ledSlots[i];
         if (s < 0) continue;
+        const k = ownLed?.[i] ? kOwn : k0;               // a prop's own look is lit even with the main look off
         rgb[s * 3] = out[i * 3] * k; rgb[s * 3 + 1] = out[i * 3 + 1] * k; rgb[s * 3 + 2] = out[i * 3 + 2] * k;
       }
     }
@@ -384,7 +437,7 @@ function lookChanged(keepDirPicker = false) {
 
 async function sendLive() {
   try {
-    const r = await api.setLights({ ...look, on: true, dir: lookDir() } as LightState);
+    const r = await api.setLights({ ...look, on: data.state.on !== false, dir: lookDir() } as LightState);   // (stays off while Lights on is off)
     const bad = r.filter(x => !x.ok).length;
     $('live-status').textContent = bad ? `${bad} of ${r.length} controllers didn't respond` : `Sent to ${r.length} controller${r.length === 1 ? '' : 's'}`;
   } catch (e) {
@@ -446,23 +499,27 @@ async function save() {
   }
 }
 
-// ---- props with their own look (Home Assistant's per-prop lights): noted on the Look tab ----
+// ---- props with their own look (the Props tab, Home Assistant's per-prop lights): noted on the Look tab ----
 async function pollPropLooks() {
   const box = $('prop-looks');
   if (!$('tab-look').offsetParent) return;                 // the Look tab isn't showing
   try {
     const r = await fetch('/api/ha/state', { credentials: 'same-origin' });
-    const st = r.ok ? await r.json() as { props?: { name: string; own: boolean; on: boolean; effect: string }[] } : {};
+    const st = r.ok ? await r.json() as { props?: { name: string; own: boolean; on: boolean; effect: string; fixed?: boolean }[] } : {};
     const own = (st.props ?? []).filter(p => p.own);
     box.hidden = !own.length;
     if (!own.length) return;
-    const names = own.map(p => `<b>${escapeHtml(p.name)}</b> (${p.on ? escapeHtml(p.effect) : 'off'})`);
-    box.innerHTML = `${names.join(', ')} ${own.length === 1 ? 'has its' : 'have their'} own look, set from Home Assistant: the 3D view
-      shows the look below on every prop, the real lights don't. Changing the look here (with <i>Also show on the real lights</i>)
-      puts every prop back on it. <button id="props-follow" class="secondary">Use this look on every prop now</button>`;
+    const name = (p: { name: string; on: boolean; effect: string }) => `<b>${escapeHtml(p.name)}</b> (${p.on ? escapeHtml(p.effect) : 'off'})`;
+    const fixed = own.filter(p => p.fixed), loose = own.filter(p => !p.fixed);
+    box.innerHTML = [
+      fixed.length ? `${fixed.map(name).join(', ')} always ${fixed.length === 1 ? 'shows its' : 'show their'} own look (Props tab), whatever the look below.` : '',
+      loose.length ? `${loose.map(name).join(', ')} ${loose.length === 1 ? 'has its' : 'have their'} own look from Home Assistant until the look
+        changes: the 3D view shows the look below on ${loose.length === 1 ? 'it' : 'them'}, the real lights don't.` : '',
+    ].filter(Boolean).join(' ') + ' <button id="props-follow" class="secondary">Use this look on every prop now</button>';
     $<HTMLButtonElement>('props-follow').onclick = async () => {
       await fetch('/api/ha/props/follow', { method: 'POST', credentials: 'same-origin' }).catch(() => {});
       box.hidden = true;
+      void refreshLooks();
     };
   } catch { /* later */ }
 }
@@ -540,7 +597,8 @@ function setSync(note?: string) {
     `${dirty || saving ? 'Saving…' : `Saved · revision ${revision}`} · ${leds} mapped LEDs${dirty || saving ? '' : geoHtml}`;
 }
 
-const TAB_TITLES: Record<string, string> = { look: 'Look', plants: 'Props', shows: 'Shows', schedule: 'Schedule', devices: 'Devices', settings: 'Settings' };
+const TAB_TITLES: Record<string, string> = { look: 'Look', plants: 'Props', shows: 'Shows', scenes: 'Scenes', schedule: 'Schedule', devices: 'Devices', settings: 'Settings' };
+let lastTab = '';
 function selectTab(name: string) {
   if (!TAB_TITLES[name]) name = 'look';
   document.querySelectorAll<HTMLButtonElement>('.tabs button').forEach(b => {
@@ -551,10 +609,64 @@ function selectTab(name: string) {
   $('tab-title').textContent = TAB_TITLES[name];
   document.title = `${TAB_TITLES[name]} · ESPectacle`;
   if (name === 'schedule') buildSchedule();
+  if (name === 'scenes') buildScenes();
+  // The direction arrow / camera frame: the look's on the Look tab (none with a scene); a scene track's
+  // only while it's being edited.
+  if (name === 'look') {
+    const le = fxInfo(look.fx);
+    if (findScene(data, data.state.scene)) showDirArrow(null);
+    else showDirArrow(le?.usesView ? lookDir() ?? dirVector(90, 0) : lookDir(), !!le?.usesView);
+  } else if (lastTab === 'scenes') showDirArrow(null);
+  lastTab = name;
   if (name === 'settings') void renderSettings($('tab-settings'), () => data);
   if (name === 'look') void pollPropLooks();
   if (name === 'devices') renderDevices($('tab-devices'));
   try { localStorage.setItem('tl-tab', name); } catch { /* private window */ }
+}
+
+// ---------- scenes ----------
+
+function buildScenes() {
+  renderScenes($('tab-scenes'), {
+    data: () => data, layout: () => layout, save: scheduleSave, plantColor: i => hex(plantColor(i)),
+    useScene: setScene,
+  });
+}
+
+/** Makes a scene the normal look (null: one effect again), on the server and so on the lights. */
+async function setScene(id: string | null) {
+  try {
+    const r = await fetch('/api/ha/look', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ scene: id }) });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? `${r.status}`);
+    data.state.scene = id;                   // (the server saved it too; its new revision follows)
+  } catch (e) {
+    alert(`Couldn't change the scene: ${(e as Error).message}`);
+  }
+  syncScenePicker();
+  if (!$('tab-look').hidden) selectTab('look');     // (the direction arrow goes with the effect)
+}
+
+/** The Look tab's scene picker; with a scene chosen, the single-effect controls are hidden. */
+function syncScenePicker() {
+  const sel = $<HTMLSelectElement>('look-scene');
+  const scenes = scenesOf(data);
+  const cur = findScene(data, data.state.scene);
+  sel.innerHTML = `<option value="">None – one effect for everything</option>${scenes.map(x => `<option value="${x.id}">${escapeHtml(x.name)}</option>`).join('')}`;
+  sel.value = cur?.id ?? '';
+  $('look-effect').hidden = !!cur;
+  const note = $('scene-note');
+  note.hidden = !cur && scenes.length > 0;
+  note.innerHTML = cur
+    ? `The lights show the scene <b>${escapeHtml(cur.name)}</b> whenever no show or schedule is playing (your ESPectacle server
+       plays it, so it needs to be running). Edit it on the Scenes tab; pick <i>None</i> to go back to one effect.`
+    : 'No scenes yet: make one on the Scenes tab to show different effects on different props.';
+}
+
+function setupScenePicker() {
+  const sel = $<HTMLSelectElement>('look-scene');
+  sel.onchange = () => { void setScene(sel.value || null); };
+  syncScenePicker();
 }
 
 function buildSchedule() {

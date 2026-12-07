@@ -61,13 +61,19 @@ struct State {
 
 // A prop's own look (firmware 1.16+; Home Assistant's per-prop lights, set by the server with
 // POST /api/zones). The LEDs of a zone with one ignore the main look `st`; shows still take over everything.
-// Any plain look change (POST /api/state without "keepZones") clears them all.
+// A plain look change (POST /api/state without "keepZones") clears them, except fixed ones (with
+// "zoneText" in /api/info: a look the prop keeps until it's taken off it), which can also be Marquee or Countdown.
 #define ZONE_LOOKS 32                 // MAX_ZONES (effects.h)
+#define ZONE_FIXED 1                  // ZoneLook flags
 struct ZoneLook {
   bool     set;                       // has its own look (else it follows st)
   bool     on;
   uint8_t  fx, pal, bri, spd, scl;    // bri: a share of the master brightness (st.bri)
+  uint8_t  flags;                     // ZONE_FIXED
   uint32_t c1, c2;
+  char    *text;                      // text effects: the text (heap; null: none, the default), its countdown
+  uint32_t target;                    // target (wall-clock seconds, 0: next Christmas, UTC) and picture box
+  int16_t  box[4];                    // (box[0] > box[1]: not given, measured here)
 };
 
 extern Config   cfg;

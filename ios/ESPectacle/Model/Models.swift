@@ -104,6 +104,8 @@ struct LightState: Codable, Equatable {
     var text: String? = nil     // online effects: marquee text
     var media: String? = nil    //   video file on the server
     var target: Double? = nil   //   countdown to (ms since 1970); nil = next Christmas
+    /// The normal look is this scene (made on the website, played by the server) instead of one effect.
+    var scene: String? = nil
 
     /// The direction as the firmware's unit vector (4096 == 1), when this effect moves and one is set.
     var dirVector: [Int]? {
@@ -316,8 +318,30 @@ struct AppData: Codable {
     var shows: [Show] = []
     var yard: YardSettings?
     var schedule: ScheduleSettings?     // edited on the website, run by the server
+    /// Scenes (server/shared/scene.ts), made on the website: kept as they are so the app never drops them.
+    var scenes: [JSONValue] = []
 
     init() {}
+
+    /// The scenes' ids and names (for the Lights tab's picker).
+    var sceneList: [SceneRef] {
+        scenes.compactMap { s in
+            guard case .object(let o) = s, case .string(let id)? = o["id"] else { return nil }
+            if case .string(let name)? = o["name"] { return SceneRef(id: id, name: name) }
+            return SceneRef(id: id, name: "Scene")
+        }
+    }
+
+    /// A scene's name by id (for the Lights tab).
+    func sceneName(_ id: String?) -> String? {
+        guard let id else { return nil }
+        for s in scenes {
+            guard case .object(let o) = s, case .string(let sid)? = o["id"], sid.lowercased() == id.lowercased() else { continue }
+            if case .string(let name)? = o["name"] { return name }
+            return "Scene"
+        }
+        return nil
+    }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -328,6 +352,42 @@ struct AppData: Codable {
         shows = try c.decodeIfPresent([Show].self, forKey: .shows) ?? []
         yard = try c.decodeIfPresent(YardSettings.self, forKey: .yard)
         schedule = try c.decodeIfPresent(ScheduleSettings.self, forKey: .schedule)
+        scenes = (try? c.decodeIfPresent([JSONValue].self, forKey: .scenes)) ?? []
+    }
+}
+
+/// A scene as the Lights tab lists it.
+struct SceneRef: Identifiable, Hashable {
+    let id: String
+    let name: String
+}
+
+/// Any JSON, kept exactly as it came (for data the website owns, like scenes).
+enum JSONValue: Codable, Equatable {
+    case null, bool(Bool), number(Double), string(String), array([JSONValue]), object([String: JSONValue])
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if c.decodeNil() { self = .null }
+        else if let b = try? c.decode(Bool.self) { self = .bool(b) }
+        else if let n = try? c.decode(Double.self) { self = .number(n) }
+        else if let s = try? c.decode(String.self) { self = .string(s) }
+        else if let a = try? c.decode([JSONValue].self) { self = .array(a) }
+        else { self = .object(try c.decode([String: JSONValue].self)) }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        switch self {
+        case .null: try c.encodeNil()
+        case .bool(let b): try c.encode(b)
+        case .number(let n):
+            // Whole numbers go back as integers (ids, colours), as the website wrote them.
+            if n == n.rounded(), abs(n) < 9.007e15 { try c.encode(Int64(n)) } else { try c.encode(n) }
+        case .string(let s): try c.encode(s)
+        case .array(let a): try c.encode(a)
+        case .object(let o): try c.encode(o)
+        }
     }
 }
 
@@ -354,8 +414,9 @@ struct ScheduleItem: Codable, Equatable, Identifiable {
     var days: [Int] = []        // 0 = Sunday ... 6 = Saturday
     var start = "18:30"         // "HH:MM"
     var end = "22:00"           // at or before start: runs past midnight
-    var shows: [String] = []    // show ids, played in order, looping
+    var shows: [String] = []    // show and scene ids, played in order, looping
     var after = "off"           // "off" or "look"
+    var sceneMinutes: Double?   // how long each scene in the list plays
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -367,8 +428,9 @@ struct ScheduleItem: Codable, Equatable, Identifiable {
         end = try c.decodeIfPresent(String.self, forKey: .end) ?? end
         shows = try c.decodeIfPresent([String].self, forKey: .shows) ?? shows
         after = try c.decodeIfPresent(String.self, forKey: .after) ?? after
+        sceneMinutes = try c.decodeIfPresent(Double.self, forKey: .sceneMinutes)
     }
-    private enum CodingKeys: String, CodingKey { case id, name, enabled, days, start, end, shows, after }
+    private enum CodingKeys: String, CodingKey { case id, name, enabled, days, start, end, shows, after, sceneMinutes }
 }
 
 /// Yard-wide settings (same as YardSettings in server/shared/project.ts).

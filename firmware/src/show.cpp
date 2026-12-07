@@ -7,6 +7,7 @@ static uint16_t count = 0, received = 0;
 static uint32_t id = 0;
 static bool     ready = false;
 static bool     playing = false;
+static bool     scene = false;         // a scene: loops, never ends
 static int64_t  startUp = 0;
 static uint32_t lengthMs = 0;
 static uint16_t zoneFirst[MAX_ZONES], zoneEnd[MAX_ZONES], cursor[MAX_ZONES];
@@ -96,13 +97,15 @@ bool showCommit() {
   return true;
 }
 
-void showPlay(int64_t start) {
+void showPlay(int64_t start, bool isScene) {
   if (!ready) return;
   startUp = start;
   lastT = -1;
   playing = true;
+  scene = isScene;
   blackout = false;
 }
+bool showIsScene() { return playing && scene; }
 
 void showStop()          { playing = false; }
 void showBlackout(bool on) { blackout = on; }
@@ -113,8 +116,10 @@ uint16_t showCount()     { return ready ? count : 0; }
 uint32_t showLengthMs()  { return ready ? lengthMs : 0; }
 
 bool showFrame(uint64_t upMs, FxCtx *ctx) {
-  int64_t t = (int64_t)upMs - startUp;
-  if (t >= (int64_t)lengthMs) { playing = false; blackout = true; return false; }   // ends dark
+  int64_t elapsed = (int64_t)upMs - startUp;
+  int64_t t = elapsed;
+  if (scene && lengthMs && t >= (int64_t)lengthMs) t %= (int64_t)lengthMs;      // a scene loops
+  else if (t >= (int64_t)lengthMs) { playing = false; blackout = true; return false; }   // ends dark
 
   if (t < lastT) lastT = -1;            // jumped backwards: search from the start again
   if (lastT < 0) for (int z = 0; z < MAX_ZONES; z++) cursor[z] = zoneFirst[z];
@@ -136,7 +141,8 @@ bool showFrame(uint64_t upMs, FxCtx *ctx) {
       tx.wallMs = nowMs();
       p.tx = &tx;
     }
-    fxPrepare(ctx[z], p, (uint64_t)(t - s.p0));  // each clip starts its animation from phase 0
+    // Each clip starts its animation from phase 0; a scene's keep running smoothly through its loop.
+    fxPrepare(ctx[z], p, (uint64_t)((scene ? elapsed : t) - s.p0));
     ctx[z].frameMode = s.frameMode;
     ctx[z].group = s.group;
   }

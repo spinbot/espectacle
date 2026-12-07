@@ -3,6 +3,7 @@ import SwiftUI
 /// Main control screen: pick an effect and tune it. Every change is sent to all controllers.
 struct LightsView: View {
     @EnvironmentObject var store: TreeStore
+    @EnvironmentObject var sync: ServerSync
 
     private var effect: LightEffect { LightEffect.named(store.data.state.fx) }
     private let columns = [GridItem(.adaptive(minimum: 96), spacing: 10)]
@@ -21,6 +22,29 @@ struct LightsView: View {
                     slider("Brightness", "sun.max", value: $store.data.state.bri)
                 }
 
+                if !store.data.sceneList.isEmpty || store.data.state.scene != nil {
+                    Section {
+                        Picker("Scene", selection: Binding(get: { store.data.state.scene ?? "" },
+                                                           set: { store.data.state.scene = $0.isEmpty ? nil : $0 })) {
+                            Text("None – one effect").tag("")
+                            ForEach(store.data.sceneList) { Text($0.name).tag($0.id) }
+                            if let id = store.data.state.scene, store.data.sceneName(id) == nil {
+                                Text("(deleted scene)").tag(id)
+                            }
+                        }
+                    } footer: {
+                        if store.data.state.scene != nil && !sync.enabled {
+                            Text("Scenes are played by your ESPectacle server: turn on server sync (Controllers → Server).")
+                                .foregroundStyle(.orange)
+                        } else if store.data.state.scene != nil {
+                            Text("Each prop shows its own part of the scene, played by your ESPectacle server. Power and brightness still apply. Edit scenes on the website.")
+                        } else {
+                            Text("A scene shows different effects on different props. Make them on the ESPectacle website's Scenes tab.")
+                        }
+                    }
+                }
+
+                if store.data.state.scene == nil {
                 Section("Effect") {
                     LazyVGrid(columns: columns, spacing: 10) {
                         ForEach(LightEffect.all) { fx in
@@ -73,6 +97,7 @@ struct LightsView: View {
                 }
                 if effect.hasDirSetting {
                     DirectionSection(yaw: $store.data.state.dirYaw, pitch: $store.data.state.dirPitch, effect: effect)
+                }
                 }
 
                 Section {

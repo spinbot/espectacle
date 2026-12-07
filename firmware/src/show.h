@@ -30,7 +30,10 @@ bool     showAddText(const char *text);                // texts come with the fi
 uint8_t  showTextCount();
 bool     showCommit();                             // checks the upload is complete
 void     showClear();
-void     showPlay(int64_t startUpMs);              // uptime (ms) at which show time 0 happens
+void     showPlay(int64_t startUpMs, bool scene = false);   // uptime (ms) at which show time 0 happens; scene:
+                                                    // the normal look (loops instead of ending; props with
+                                                    // their own look keep it)
+bool     showIsScene();                             // playing a scene
 void     showStop();
 bool     showPlaying();
 // Blackout: all LEDs off until the app plays a show or sets a normal look again. Used while a

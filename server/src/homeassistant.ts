@@ -17,7 +17,7 @@ export class HomeAssistant {
   private configKey = '';
   private timer?: NodeJS.Timeout;
 
-  constructor(private settings: Settings, private actions: Actions) {}
+  constructor(private settings: Settings, private actions: Actions, private timeZone: () => string = () => 'UTC') {}
 
   start() {
     this.settings.onChange(s => this.reconnect(s));
@@ -51,7 +51,7 @@ export class HomeAssistant {
       this.status = 'Connected';
       this.last.clear();
       c.publish(`${BASE}/status`, 'online', { retain: true, qos: 1 });
-      c.subscribe([`${BASE}/+/set`, `${BASE}/prop/+/set`, `${BASE}/stop/press`, `${m.prefix || 'homeassistant'}/status`]);
+      c.subscribe([`${BASE}/+/set`, `${BASE}/prop/+/set`, `${BASE}/prop/+/+/set`, `${BASE}/stop/press`, `${m.prefix || 'homeassistant'}/status`]);
       this.removeOld();
       this.publishDiscovery();
       this.publishState();
@@ -82,6 +82,10 @@ export class HomeAssistant {
       name: 'Show', icon: 'mdi:movie-play', command_topic: `${BASE}/show/set`, state_topic: `${BASE}/show/state`,
       options: [NONE, ...st.shows],
     });
+    conf('select', 'scene', {
+      name: 'Scene', icon: 'mdi:palette-swatch-variant', command_topic: `${BASE}/scene/set`, state_topic: `${BASE}/scene/state`,
+      options: [NONE, ...st.scenes],
+    });
     conf('switch', 'schedules', {
       name: 'Schedules', icon: 'mdi:calendar-clock', command_topic: `${BASE}/schedules/set`, state_topic: `${BASE}/schedules/state`,
     });
@@ -100,6 +104,13 @@ export class HomeAssistant {
         name: p.name, icon: 'mdi:string-lights', schema: 'json', command_topic: `${BASE}/prop/${k}/set`, state_topic: `${BASE}/prop/${k}/state`,
         brightness: true, effect: true, effect_list: this.actions.propEffectNames, supported_color_modes: ['rgb'] });
       this.pub(`${this.prefix}/light/${BASE}/prop_${k}/config`, payload, true);
+      // Its text (Marquee / Countdown), font, countdown target and whether its look stays when the main
+      // look changes.
+      for (const [component, sub, body] of propExtras(p.name)) {
+        this.pub(`${this.prefix}/${component}/${BASE}/prop_${k}_${sub}/config`, JSON.stringify({ ...common,
+          unique_id: `espectacle_prop_${k}_${sub}`, object_id: `espectacle_${slug(p.name) || k}_${sub}`,
+          command_topic: `${BASE}/prop/${k}/${sub}/set`, state_topic: `${BASE}/prop/${k}/${sub}/state`, ...body }), true);
+      }
     }
     // Props that were deleted (or are no longer among the first 30): remove them from Home Assistant.
     const gone = looks.announced.filter(k => !now.includes(k));
@@ -108,6 +119,12 @@ export class HomeAssistant {
       c.publish(`${BASE}/prop/${k}/state`, '', { retain: true, qos: 1 });
       this.last.delete(`${this.prefix}/light/${BASE}/prop_${k}/config`);
       this.last.delete(`${BASE}/prop/${k}/state`);
+      for (const [component, sub] of propExtras('')) {
+        c.publish(`${this.prefix}/${component}/${BASE}/prop_${k}_${sub}/config`, '', { retain: true, qos: 1 });
+        c.publish(`${BASE}/prop/${k}/${sub}/state`, '', { retain: true, qos: 1 });
+        this.last.delete(`${this.prefix}/${component}/${BASE}/prop_${k}_${sub}/config`);
+        this.last.delete(`${BASE}/prop/${k}/${sub}/state`);
+      }
     }
     if (gone.length || now.some(k => !looks.announced.includes(k))) {
       looks.announced = now;
@@ -136,12 +153,18 @@ export class HomeAssistant {
     }), true);
     this.pub(`${BASE}/show/state`, st.show && st.shows.includes(st.show) ? st.show : NONE, true);
     this.pub(`${BASE}/schedules/state`, st.schedules ? 'ON' : 'OFF', true);
+    this.pub(`${BASE}/scene/state`, st.scene && st.scenes.includes(st.scene) ? st.scene : NONE, true);
     this.pub(`${BASE}/message/state`, st.message ?? '', true);
     for (const p of st.props) {
       this.pub(`${BASE}/prop/${propKey(p.id)}/state`, JSON.stringify({
         state: p.on && (p.own || st.on) ? 'ON' : 'OFF', brightness: p.bri, effect: p.effect, color_mode: 'rgb',
         color: { r: p.rgb[0], g: p.rgb[1], b: p.rgb[2] },
       }), true);
+      const k = propKey(p.id);
+      this.pub(`${BASE}/prop/${k}/text/state`, (p.text ?? '').replace('\n', ' | '), true);
+      this.pub(`${BASE}/prop/${k}/font/state`, p.font ? 'Thin' : 'Bold', true);
+      this.pub(`${BASE}/prop/${k}/target/state`, p.target ? localDateTime(p.target, this.timeZone()) : '', true);
+      this.pub(`${BASE}/prop/${k}/fixed/state`, p.fixed ? 'ON' : 'OFF', true);
     }
     this.pub(`${BASE}/playing/state`, st.show ? `${st.show}${st.schedule && !st.showManual ? ` (${st.schedule})` : ''}` : st.on ? st.effect : 'Off', true);
   }
@@ -157,6 +180,23 @@ export class HomeAssistant {
     try {
       if (topic === `${this.prefix}/status`) {         // Home Assistant restarted: announce again
         if (payload === 'online') { this.last.clear(); this.publishDiscovery(); this.publishState(); }
+        return;
+      }
+      const extra = topic.match(new RegExp(`^${BASE}/prop/([0-9a-f]+)/(text|font|target|fixed)/set$`));
+      if (extra) {
+        const p = this.actions.state().props.find(x => propKey(x.id) === extra[1]);
+        if (!p) return;
+        const v = payload.trim();
+        // (a text entity has no line break: " | " splits a countdown's two parts)
+        if (extra[2] === 'text') await this.actions.setPropLook(p.id, { text: payload.replace(' | ', '\n') });
+        else if (extra[2] === 'font') await this.actions.setPropLook(p.id, { font: v.toLowerCase() === 'thin' ? 1 : 0 });
+        else if (extra[2] === 'fixed') await this.actions.setPropLook(p.id, { fixed: v === 'ON' });
+        else {
+          const ms = v ? parseLocalDateTime(v, this.timeZone()) : null;
+          if (v && ms == null) throw new Error(`"${v}" isn't a date and time like 2026-12-25 00:00`);
+          await this.actions.setPropLook(p.id, { target: ms });
+        }
+        this.publishState();
         return;
       }
       const prop = topic.match(new RegExp(`^${BASE}/prop/([0-9a-f]+)/set$`));
@@ -186,6 +226,7 @@ export class HomeAssistant {
           if (payload === NONE) await this.actions.stopShow(); else await this.actions.playShow(payload);
           break;
         case `${BASE}/schedules/set`: await this.actions.setSchedules(payload === 'ON'); break;
+        case `${BASE}/scene/set`: await this.actions.setLook({ scene: payload === NONE ? null : payload }); break;
         case `${BASE}/message/set`: this.actions.message(payload); break;
         case `${BASE}/stop/press`: await this.actions.stopShow(); break;
       }
@@ -196,6 +237,39 @@ export class HomeAssistant {
   }
 
   stop() { clearInterval(this.timer); this.client?.end(true); }
+}
+
+/** The extra entities of each prop: [component, topic part, discovery fields]. */
+function propExtras(name: string): [string, string, Record<string, unknown>][] {
+  return [
+    // Marquee's text; a countdown's "<while counting> | <when it gets there>"
+    ['text', 'text', { name: `${name} text`, icon: 'mdi:format-text', max: 131 }],
+    ['select', 'font', { name: `${name} font`, icon: 'mdi:format-font', options: ['Bold', 'Thin'] }],
+    ['text', 'target', { name: `${name} countdown to`, icon: 'mdi:calendar-clock', max: 16,
+      pattern: '^$|^\\d{4}-\\d{2}-\\d{2}[ T]\\d{2}:\\d{2}$' }],
+    ['switch', 'fixed', { name: `${name} keep own look`, icon: 'mdi:pin' }],
+  ];
+}
+
+/** Wall-clock ms as "YYYY-MM-DD HH:MM" in a time zone. */
+function localDateTime(ms: number, timeZone: string): string {
+  const f = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  const p = Object.fromEntries(f.formatToParts(new Date(ms)).map(x => [x.type, x.value]));
+  return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}`;
+}
+
+/** "YYYY-MM-DD HH:MM" in a time zone as wall-clock ms (null: not one). */
+function parseLocalDateTime(v: string, timeZone: string): number | null {
+  const m = v.match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})$/);
+  if (!m) return null;
+  const guess = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]);
+  // The zone's offset at that moment: format the guess there and see how far off it is (twice, for DST).
+  let t = guess;
+  for (let i = 0; i < 2; i++) {
+    const shown = localDateTime(t, timeZone).match(/^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})$/)!;
+    t += guess - Date.UTC(+shown[1], +shown[2] - 1, +shown[3], +shown[4], +shown[5]);
+  }
+  return t;
 }
 
 /** A prop's id as it appears in topics and Home Assistant ids (lower-case hex, no dashes). */

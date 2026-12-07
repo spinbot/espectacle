@@ -104,6 +104,22 @@ final class ServerSync: ObservableObject {
         return list.compactMap { $0["name"] as? String }
     }
 
+    /// Props' fixed looks on the server (nil: no server or it can't be reached). `eligible`: the props (ids,
+    /// lower-case) that can have one: the first 30 with mapped LEDs.
+    func propLooks() async -> (looks: [String: [String: Any]], eligible: Set<String>)? {
+        guard enabled, let reply = try? await request("GET", "/api/props/looks", timeout: 10), reply.0 == 200,
+              let j = reply.1 as? [String: Any] else { return nil }
+        let looks = (j["looks"] as? [String: [String: Any]]) ?? [:]
+        let own = (j["own"] as? [String: Any]) ?? [:]
+        return (Dictionary(uniqueKeysWithValues: looks.map { ($0.key.lowercased(), $0.value) }), Set(own.keys.map { $0.lowercased() }))
+    }
+
+    /// Gives a prop a fixed look of its own (nil: back on the main look).
+    func setPropLook(prop: UUID, look: [String: Any]?) async throws {
+        let (code, json) = try await request("PUT", "/api/props/look", json: ["prop": prop.uuidString, "look": look.map { $0 as Any } ?? NSNull()], timeout: 10)
+        if code != 200 { throw APIError(message: (json as? [String: Any])?["error"] as? String ?? "The server said \(code)") }
+    }
+
     // MARK: - Triggers
 
     private func localChanged() {

@@ -199,7 +199,7 @@ final class TreeStore: ObservableObject {
         // A controller that has just come back (e.g. after a power cut) gets the current look again.
         let returned = list.filter { result[$0.id] != nil && online[$0.id] == nil }
         online = result
-        for c in returned {
+        for c in returned where data.state.scene == nil {    // (a scene: the server sends it)
             if holdDark {
                 try? await DeviceClient(host: c.host).stopShow(dark: true)
             } else {
@@ -231,6 +231,9 @@ final class TreeStore: ObservableObject {
         let state = data.state
         let extras = textExtras(state)
         onLiveState?(state)
+        // A scene as the normal look: the server plays it (and sends power and brightness with it) once the
+        // change is synced; sending a plain look here would stop it.
+        if state.scene != nil { return }
         let list = data.controllers
         var failures = 0
         await withTaskGroup(of: Bool.self) { group in

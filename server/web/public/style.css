@@ -61,6 +61,8 @@ input[type=color] { width: 40px; height: 28px; border: none; background: none; p
 .live { margin: 4px 0 14px; padding-bottom: 12px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
 .live .hint:empty { display: none; }
 .toggle { display: flex; gap: 8px; align-items: center; }
+.power { margin-bottom: 10px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+.power .hint { margin: 4px 0 0; }
 .hint { color: var(--muted); font-size: 12px; margin: 6px 0; }
 .dots { display: flex; gap: 6px; }
 .dot { width: 10px; height: 10px; border-radius: 50%; background: #475569; }

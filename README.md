@@ -229,6 +229,24 @@ To edit on another device: *Shows → Share project…* on the iPhone (AirDrop o
 *Import project…* on the iPad/Mac. Importing replaces everything on that device, including its
 controllers list, props, yard scan, shows and music.
 
+## Scenes (what each prop shows)
+
+Website → **Scenes** tab. A scene is like a show without a timeline or music: tracks, each on some props (or
+all of them, each prop on its own or as one group), each with one effect – e.g. a Countdown on the mega tree
+and Twinkle everywhere else. Tracks lower in the list win where they share a prop; props in no track stay
+dark. The 3D view shows the scene while you edit it.
+
+- **As the normal look**: Look tab → *Scene*, or *Make it the normal look* on the scene. The lights show it
+  whenever no show or schedule is playing; *None* goes back to one effect. Power and brightness still apply,
+  and props that always show their own look keep it. Home Assistant has a **Scene** select for this
+  (`select.espectacle_scene`) and `POST /api/ha/look {scene}` takes a name.
+- **In schedules**: add scenes to a schedule's list like shows. A scene on its own shows for the whole
+  window; in a list, each scene shows for the schedule's *scene time* (10 minutes unless you change it).
+
+The server plays scenes (they're kept in the project; the app keeps them but doesn't edit them), so it needs
+to be running. Controllers with the updated firmware loop a scene for as long as it's on; older firmware gets
+it started again every day.
+
 ## xLights
 
 **Props as xLights models.** *Props → Export to xLights…* writes an `.xmodel` custom model for
@@ -263,8 +281,8 @@ built-in effects and shows (with the app's brightness and current limit still ap
 | GET | `/api/time` | `{up}` – uptime clock (ms) used to line shows up with the music |
 | GET/POST | `/api/show?offset=&total=&id=[&final=1]` | Upload `{s:[zone,t0,t1,p0,fx,pal,bri,scl,rate,c1,c2,mode,cx,cy,cz,half,ymin,height,radius,…]}` – 19 integers per segment (or 23 with `&per=23`: then `hasDir,dx,dy,dz`; or 29 with `&per=29`, firmware 1.15+: then also text number (1 + its index in `t`, 0 = none), picture box (4) and countdown target (epoch seconds)), sorted by zone then time; `mode` 1 = each prop on its own, 2 = the group box that follows treated as one prop. With 29, the first chunk also carries `t: [texts]` |
 | POST/DELETE | `/api/message` | Firmware 1.15+: `{text, color, scale, start, until, zones:[[zone, a0, a1, b0, b1],…]}` scrolls a message over those props (start/until epoch ms; the box per prop as in `/api/state`); DELETE clears it |
-| POST | `/api/zones` | Firmware 1.16+: `{zones:[[zone, on, fx, pal, bri, spd, scl, c1, c2],…], zonesId}` gives those props their own look (bri: a share of the main brightness, before gamma), replacing any set before; the rest follow `/api/state`. A `/api/state` without `keepZones: true` clears them. `/api/info` reports `zoneLooks` and `zonesId` |
-| POST | `/api/show/play`, `/api/show/stop[?dark=1]` | `{id, start}` – start = controller uptime (ms) at show time 0; `dark=1` keeps every LED off until the next play or look change |
+| POST | `/api/zones` | Firmware 1.16+: `{zones:[[zone, on, fx, pal, bri, spd, scl, c1, c2],…], zonesId}` gives those props their own look (bri: a share of the main brightness, before gamma), replacing any set before; the rest follow `/api/state`. A `/api/state` without `keepZones: true` clears them. `/api/info` reports `zoneLooks` and `zonesId`. Newer firmware (`zoneText` in `/api/info`) takes optional `flags, text, target, a0, a1, b0, b1` after `c2`: flags 1 = fixed (a plain `/api/state` keeps it), and Marquee / Countdown's text, countdown target (epoch seconds) and picture box |
+| POST | `/api/show/play`, `/api/show/stop[?dark=1]` | `{id, start}` – start = controller uptime (ms) at show time 0; `dark=1` keeps every LED off until the next play or look change. Newer firmware (`scenes` in `/api/info`): `scene: true` loops the show instead of ending it, and props with their own look keep it (a scene as the normal look) |
 
 Controllers advertise `_espectacle._tcp` over mDNS (and `_treelights._tcp`, for app versions from before the rename). Their network name comes from the controller's name (firmware 1.13+): "Front Tree" is `front-tree.local` and registers as `front-tree` with the router's DHCP (letters, digits and dashes; an empty name falls back to `espectacle-xxxxxx`). Renaming takes effect on `.local` straight away and in the router's DNS after the controller restarts.
 
@@ -379,7 +397,7 @@ Installing firmware over USB from the browser needs HTTPS or localhost, so from 
 
 **MQTT and REST** – website → Settings. **MQTT discovery**: give the broker (e.g. the Mosquitto add-on) and ESPectacle shows
 up as a device with a light (on/off, brightness, effect list, colour), a Show select (plays a show once,
-lights only), a Schedules switch, a Message text, a Stop-show button and a Now-playing sensor. Topics live
+lights only), a Scene select (the normal look as a scene), a Schedules switch, a Message text, a Stop-show button and a Now-playing sensor. Topics live
 under `espectacle/…`; availability on `espectacle/status`; entity IDs start `espectacle_` (e.g.
 `light.espectacle_lights`, `select.espectacle_show`). Before the rename they were `treelights_…`: the
 server removes those old entities when it connects, so update any automations, scripts or dashboards
@@ -388,28 +406,36 @@ that used them.
 **One prop at a time** (firmware 1.16+): each prop also gets its own light, e.g. `light.espectacle_wreath`
 (the first 30 props with LEDs). Turning it off, or giving it a brightness, effect or colour, takes that prop
 out of the main look while the rest carry on; the controllers draw it themselves. Its brightness is a share
-of the main brightness. Built-in effects only: Marquee, Countdown and Video run on all the lights. The effect
-*Same as all lights* puts it back. Any change to the main look (the Lights entity, the website's Look tab or
-the app) puts every prop back on it. Shows and schedules take over everything, and props go back to their own
-look when they end. A prop's own look survives a power cut. The website's Look tab says which props have one
-(its 3D view shows the main look everywhere) and can put them all back. Controllers on older firmware keep
-the main look on all their props.
+of the main brightness. Any effect but Video (Marquee and Countdown need the updated firmware). The effect *Same as
+all lights* puts it back. Any change to the main look (the Lights entity, the website's Look tab or the app)
+puts every prop back on it, unless its look is kept (below). Each prop also has a *text* (Marquee's text, or a
+countdown's `<while counting> | <when it gets there>`), a *font* (Bold / Thin), a *countdown to* (`2026-12-25
+00:00`, empty for Christmas Day) and a *keep own look* switch. Shows and schedules take over everything, and
+props go back to their own look when they end. A prop's own look survives a power cut. Controllers on older
+firmware keep the main look on all their props.
+
+**A prop that always shows its own look** (updated firmware, needs the server): on the website (Props tab →
+the prop → *Own look*) or in the app (the prop's screen, with server sync on), tick *Always show its own look*
+and pick its effect – e.g. a Countdown on one prop while the rest run whatever the main look is. It stays
+until you untick it (or *keep own look* is turned off in Home Assistant); the 3D view shows it. The Look tab
+lists props with their own look and can put them all back.
 
 **Messages** scroll over everything on the chosen props (even with the lights off) for the set time. Firmware
 1.15+ draws them itself; older firmware (1.9+) gets them streamed to its overlay (DDP destination 3).
 
 **REST** (same password as the app, `Authorization: Bearer <password>`): `GET /api/ha/state`,
-`POST /api/ha/look {on, bri, effect, rgb, pal, spd, scl, text, target}`, `POST /api/ha/message {text,
+`POST /api/ha/look {on, bri, effect, rgb, pal, spd, scl, text, target, scene}`, `POST /api/ha/message {text,
 seconds, rgb}`, `DELETE /api/ha/message`, `POST /api/ha/show {show}`, `POST /api/ha/show/stop`,
-`POST /api/ha/schedules {enabled}`, `POST /api/ha/prop {prop, on, bri, effect, rgb, pal, spd, scl}` (one prop,
-by name; `follow: true` puts it back on the main look), `POST /api/ha/props/follow` (every prop back). The
+`POST /api/ha/schedules {enabled}`, `POST /api/ha/prop {prop, on, bri, effect, rgb, pal, spd, scl, text, font,
+target, fixed}` (one prop, by name; `fixed: true` keeps its look when the main look changes; `follow: true` puts
+it back on the main look), `POST /api/ha/props/follow` (every prop back). The
 Settings tab shows ready-made `rest_command` YAML.
 
 ## Schedules
 
 Website → Schedule tab. Each schedule has days, a start and end time (an end at or before the start runs
-past midnight), a list of shows played in order and looped, and what happens at the end (all LEDs off,
-or back to the normal look). The server runs them, so neither the app nor a browser needs to be open:
+past midnight), a list of shows and scenes played in order and looped, and what happens at the end (all
+LEDs off, or back to the normal look – which can be a scene). The server runs them, so neither the app nor a browser needs to be open:
 it sends the geometry if needed, uploads each show and starts every controller together. Times are in the time zone of the browser that last edited them. "Stop until this one ends"
 pauses the running schedule until its end time. Status: `GET /api/schedule/status`.
 

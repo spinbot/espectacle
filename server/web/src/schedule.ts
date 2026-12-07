@@ -1,7 +1,8 @@
-// The Schedule tab: play shows on the real lights on chosen days between two times. The server runs them.
+// The Schedule tab: play shows and scenes on the real lights on chosen days between two times. The server runs them.
 import type { AppData } from '../../shared/project.js';
 import { DAY_NAMES, emptySchedules, type Schedule, type ScheduleSettings, type ScheduleStatus } from '../../shared/schedule.js';
 import { showsOf, uuid } from '../../shared/show.js';
+import { scenesOf } from '../../shared/scene.js';
 import { api } from './api.js';
 
 export interface ScheduleHost {
@@ -26,6 +27,7 @@ export function renderSchedules(box: HTMLElement, host: ScheduleHost) {
   const d = host.data();
   const st = d.schedule;
   const shows = showsOf(d);
+  const scenes = scenesOf(d);
   const rerender = () => renderSchedules(box, host);
   const touched = () => {
     const s = settingsOf(d);
@@ -35,8 +37,8 @@ export function renderSchedules(box: HTMLElement, host: ScheduleHost) {
   box.innerHTML = `
     <div class="sched-status" data-status></div>
     <label class="toggle"><input type="checkbox" data-master ${st?.enabled !== false ? 'checked' : ''}> Run schedules</label>
-    <p class="hint">During a schedule's times the server plays its shows on the real lights, one after another,
-      looping until the end time. The music plays on a Home Assistant speaker if one is set up (Settings → Music on
+    <p class="hint">During a schedule's times the server plays its shows and scenes on the real lights, one after
+      another, looping until the end time. A scene on its own shows for the whole time. The music plays on a Home Assistant speaker if one is set up (Settings → Music on
       speakers); otherwise lights only. Times are in ${esc(st?.timeZone ?? browserZone())}.
       If schedules overlap, the first one in the list wins.</p>
     <div data-list></div>
@@ -67,15 +69,21 @@ export function renderSchedules(box: HTMLElement, host: ScheduleHost) {
       <div class="row times"><label>From <input data-start type="time" value="${s.start}"></label>
         <label>To <input data-end type="time" value="${s.end}"></label>
         <span class="sub" data-overnight>${s.end <= s.start ? 'ends the next morning' : ''}</span></div>
-      <h3>Shows, in order</h3>
+      <h3>Shows and scenes, in order</h3>
       <div class="sched-shows">${s.shows.map((id, k) => {
-        const sh = shows.find(x => x.id === id);
-        return `<div class="sched-show" data-k="${k}"><span>${k + 1}. ${sh ? esc(sh.name) : '<i>deleted show</i>'}</span>
-          <span class="sub">${sh ? mmss(sh.duration * 1000) : ''}</span>
+        const sh = shows.find(x => x.id === id), sc = sh ? undefined : scenes.find(x => x.id === id);
+        const len = sh ? mmss(sh.duration * 1000) : sc ? (s.shows.length === 1 ? 'scene · the whole time' : `scene · ${s.sceneMinutes ?? 10} min`) : '';
+        return `<div class="sched-show" data-k="${k}"><span>${k + 1}. ${sh ? esc(sh.name) : sc ? esc(sc.name) : '<i>deleted</i>'}</span>
+          <span class="sub">${len}</span>
           <button data-up title="Earlier" ${k === 0 ? 'disabled' : ''}>↑</button><button data-down title="Later" ${k === s.shows.length - 1 ? 'disabled' : ''}>↓</button>
           <button data-remove title="Remove">✕</button></div>`;
-      }).join('') || '<p class="hint">No shows yet.</p>'}</div>
-      <div class="row"><select data-addshow><option value="">+ Add a show…</option>${shows.map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join('')}</select></div>
+      }).join('') || '<p class="hint">Nothing yet.</p>'}</div>
+      <div class="row"><select data-addshow><option value="">+ Add a show or scene…</option>
+        ${shows.length ? `<optgroup label="Shows">${shows.map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join('')}</optgroup>` : ''}
+        ${scenes.length ? `<optgroup label="Scenes">${scenes.map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join('')}</optgroup>` : ''}
+      </select></div>
+      ${s.shows.length > 1 && s.shows.some(id => scenes.some(x => x.id === id)) ? `<label class="field">Each scene shows for (minutes)
+        <input data-scenemin type="number" min="0.5" max="1440" step="0.5" value="${s.sceneMinutes ?? 10}"></label>` : ''}
       <label class="field">When it ends <select data-after>
         <option value="off" ${s.after === 'off' ? 'selected' : ''}>All lights off</option>
         <option value="look" ${s.after === 'look' ? 'selected' : ''}>Back to the normal look</option></select></label>
@@ -103,6 +111,8 @@ export function renderSchedules(box: HTMLElement, host: ScheduleHost) {
       const v = (e.target as HTMLSelectElement).value;
       if (v) { s.shows.push(v); touched(); rerender(); }
     };
+    const sceneMin = el.querySelector<HTMLInputElement>('[data-scenemin]');
+    if (sceneMin) sceneMin.onchange = () => { const v = Number(sceneMin.value); if (v > 0) { s.sceneMinutes = v; touched(); rerender(); } };
     q<HTMLSelectElement>('[data-after]').onchange = e => { s.after = (e.target as HTMLSelectElement).value as 'off' | 'look'; touched(); };
     q<HTMLButtonElement>('[data-delete]').onclick = () => {
       if (!confirm(`Delete ${s.name}?`)) return;

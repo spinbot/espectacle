@@ -1,35 +1,42 @@
-// Props' own looks (Home Assistant's per-prop lights): a prop can leave the main look and show its own
-// effect, colour and brightness, or be off, while the rest carry on. The controllers draw them (firmware
-// 1.16+, POST /api/zones: one zone per prop); kept on the server in <data>/proplooks.json, not in the
-// project, so an app that doesn't know about them can't drop them when it saves.
+// Props' own looks: a prop can leave the main look and show its own effect, colour and brightness (or
+// Marquee / Countdown with its own text, newer firmware: zoneText), or be off, while the rest carry on. Set from Home
+// Assistant's per-prop lights, or on the prop on the website or in the app. The controllers draw them
+// (firmware 1.16+, POST /api/zones: one zone per prop); kept on the server in <data>/proplooks.json, not in
+// the project, so an app that doesn't know about them can't drop them when it saves.
 //
-// Any change of the main look (Home Assistant's Lights, the website's Look tab, the app) puts every prop
-// back on it: the controllers clear their copies when the look arrives, and the server clears its own when
-// the project's look changes (or when a controller that had them reports none: the app set a look on the
-// controllers directly). Shows still take over everything; the props' looks come back when they end.
+// A change of the main look (Home Assistant's Lights, the website's Look tab, the app) puts every prop back
+// on it, except props whose look is fixed (the website and app set fixed looks; Home Assistant can too): the
+// controllers clear their unfixed copies when the look arrives, and the server clears its own when the
+// project's look changes (or when a controller reports it dropped some: the app set a look on it directly),
+// then sends the fixed ones again. Shows still take over everything; the props' looks come back when they end.
 import { promises as fs } from 'fs';
 import path from 'path';
 import type { AppData, LightState } from '../shared/project.js';
 import { zoneOfPlantAt, mapIsCurrent } from '../shared/layout.js';
-import { EFFECTS, fxInfo } from '../shared/catalog.js';
-import { request, type Controllers } from './controllers.js';
+import { ALL_EFFECTS, fxInfo } from '../shared/catalog.js';
+import { controllerText, countdownTargetSec, isTextFx, pictureBox } from '../shared/textfx.js';
+import { FX_COUNTDOWN } from '../shared/online.js';
+import { request, layoutOf, type Controllers } from './controllers.js';
 
 export interface PropLook {
   on: boolean;
-  fx: number;          // a built-in effect (the controllers can't draw text or video per prop)
+  fx: number;          // a built-in effect, Marquee or Countdown (not video: that's streamed for all lights)
   pal: number;
   bri: number;         // 0..255, a share of the main brightness (as Home Assistant shows it)
   spd: number;
   scl: number;
   c1: number;
   c2: number;
+  fixed?: boolean;     // kept when the main look changes (until it's taken off the prop)
+  text?: string | null;     // Marquee / Countdown (as the main look's: font mark, countdown's two parts)
+  target?: number | null;   // Countdown: to (wall-clock ms); null = next Christmas
 }
 
 /** Props that can have their own look: the first 30 (each has its own zone; the rest share one) with LEDs. */
 export const MAX_PROP_LOOKS = 30;
 
-/** The effects a prop can run on its own. */
-export const PROP_EFFECTS = EFFECTS.filter(e => e.id < 200);
+/** The effects a prop can run on its own: the built-in ones, Marquee and Countdown (text needs firmware with zoneText). */
+export const PROP_EFFECTS = ALL_EFFECTS.filter(e => e.id < 200 || isTextFx(e.id));
 
 export class PropLooks {
   private looks = new Map<string, PropLook>();       // plant id -> its own look
@@ -39,7 +46,8 @@ export class PropLooks {
   /** Plants Home Assistant was told about (so deleted ones can be removed from it, even after a restart). */
   announced: string[] = [];
 
-  constructor(private dir: string, private project: () => AppData, private controllers: Controllers) {}
+  constructor(private dir: string, private project: () => AppData, private controllers: Controllers,
+              private timeZone: () => string = () => 'UTC') {}
 
   private get file() { return path.join(this.dir, 'proplooks.json'); }
 
@@ -84,12 +92,20 @@ export class PropLooks {
     this.changed();
   }
 
-  /** Every prop back on the main look (the main look changed). The controllers clear theirs themselves. */
+  /**
+   * Every prop back on the main look (the main look changed), except fixed looks. The controllers clear
+   * their unfixed copies themselves; the fixed ones are sent again (for controllers that dropped them).
+   */
   async clear() {
-    if (!this.looks.size) return;
-    this.looks.clear();
-    await this.save();
-    this.changed();
+    let dropped = false;
+    for (const [id, l] of this.looks) if (!l.fixed) { this.looks.delete(id); dropped = true; }
+    if (dropped) { await this.save(); this.changed(); }
+    if (this.looks.size) await this.push();
+  }
+
+  /** Fixed looks, by prop id (the website shows them on the props). */
+  fixedLooks(): Record<string, PropLook> {
+    return Object.fromEntries([...this.looks].filter(([, l]) => l.fixed));
   }
 
   /** Every prop back on the main look, on the controllers too (the website's "use this look everywhere"). */
@@ -106,13 +122,21 @@ export class PropLooks {
    * The zones as the controllers take them. Brightness is turned from Home Assistant's share into the
    * controllers' (applied before their gamma curve), so a prop at 50% looks like the main look at 50%.
    */
-  private zones(): number[][] {
-    const out: number[][] = [];
+  private zones(): (number | string | null)[][] {
+    const out: (number | string | null)[][] = [];
+    const d = this.project();
     for (const p of this.props()) {
       const l = this.looks.get(p.id);
       if (!l) continue;
       const bri = Math.round(255 * Math.pow(Math.min(Math.max(l.bri, 0), 255) / 255, 1 / 2.2));
-      out.push([p.zone, l.on ? 1 : 0, l.fx, l.pal, bri, l.spd, l.scl, l.c1, l.c2]);
+      const z: (number | string | null)[] = [p.zone, l.on ? 1 : 0, l.fx, l.pal, bri, l.spd, l.scl, l.c1, l.c2, l.fixed ? 1 : 0];
+      if (isTextFx(l.fx)) {
+        // The text, the countdown's target (seconds) and the picture's box over the prop's LEDs on every
+        // controller, so they all place it alike (firmware with zoneText).
+        const box = pictureBox(layoutOf(d), [p.zone], null) ?? [1, 0, 1, 0];
+        z.push(controllerText(l.text), l.fx === FX_COUNTDOWN ? countdownTargetSec(l.target, Date.now(), this.timeZone()) : 0, ...box);
+      }
+      out.push(z);
     }
     return out;
   }
@@ -135,7 +159,7 @@ export class PropLooks {
     await Promise.allSettled(this.takers().map(c => this.send(c.id, c.host, zones, id)));
   }
 
-  private async send(cid: string, host: string, zones: number[][], id: number) {
+  private async send(cid: string, host: string, zones: (number | string | null)[][], id: number) {
     await request(host, 'POST', '/api/zones', { zones, zonesId: id }, 3000);
     this.sent.set(cid, id);
     this.sentAt.set(cid, Date.now());
@@ -156,7 +180,7 @@ export class PropLooks {
       if (has === 0 && id !== 0 && this.sent.get(c.id) === id) {
         // Just sent: a status poll that was already on its way can still say none. Wait for a fresh one.
         if (Date.now() - (this.sentAt.get(c.id) ?? 0) < 12000) continue;
-        console.log(`prop looks: ${c.name} was given a look directly; every prop follows it again`);
+        console.log(`prop looks: ${c.name} was given a look directly; props without a fixed look follow it again`);
         await this.clear();
         return;
       }
@@ -165,8 +189,8 @@ export class PropLooks {
   }
 }
 
-/** A built-in effect by name or id, for a prop (null: not one a prop can run). */
+/** An effect a prop can run, by name or id (null: not one a prop can run). */
 export function propEffect(v: string | number): number | null {
   const e = typeof v === 'number' ? fxInfo(v) : PROP_EFFECTS.find(x => x.name.toLowerCase() === String(v).trim().toLowerCase());
-  return e && e.id < 200 ? e.id : null;
+  return e && (e.id < 200 || isTextFx(e.id)) ? e.id : null;
 }

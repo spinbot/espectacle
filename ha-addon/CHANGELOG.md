@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Scenes: a new Scenes tab to set what each prop (or group of props) shows, with no timeline. Pick a scene as the normal look on the Look tab (or Home Assistant's new Scene select), or add scenes to schedules alongside shows. Needs the server running; the updated controller firmware loops them smoothly.
+- Website: a Lights on switch on the Look tab (like the app's Power). Off, only props that always show their own look stay lit.
+- Props can always show their own look (Props tab on the website, or the prop in the app), including Countdown and Marquee, whatever the main look is. Home Assistant gets each prop's text, font, countdown date and a "keep own look" switch. Needs the updated controller firmware.
+
 ## 1.16.7
 
 - Text is centred vertically on its letters (it used to sit high, leaving more space below). Needs the updated controller firmware.

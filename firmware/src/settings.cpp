@@ -106,9 +106,21 @@ void stateTextTo(JsonObject o) {
   if (st.box[0] <= st.box[1]) { JsonArray b = o["box"].to<JsonArray>(); for (int i = 0; i < 4; i++) b.add(st.box[i]); }
 }
 
-void zonesClear() {
-  for (int z = 0; z < ZONE_LOOKS; z++) zoneLooks[z].set = false;
-  zoneLooksId = 0;
+static void zoneUnset(ZoneLook &l) {
+  l.set = false;
+  if (l.text) { free(l.text); l.text = nullptr; }
+}
+
+void zonesClear(bool keepFixed) {
+  bool dropped = false;
+  for (int z = 0; z < ZONE_LOOKS; z++) {
+    ZoneLook &l = zoneLooks[z];
+    if (!l.set || (keepFixed && (l.flags & ZONE_FIXED))) continue;
+    zoneUnset(l);
+    dropped = true;
+  }
+  // The server's id no longer matches once a look was dropped (it then sends the fixed ones again).
+  if (dropped || !keepFixed) zoneLooksId = 0;
 }
 
 void zonesFrom(JsonVariantConst d) {
@@ -118,6 +130,7 @@ void zonesFrom(JsonVariantConst d) {
     int z = a[0] | -1;
     if (z < 0 || z >= ZONE_LOOKS) continue;
     ZoneLook &l = zoneLooks[z];
+    zoneUnset(l);
     l.set = true;
     l.on  = a[1].as<bool>();
     l.fx  = fxClamp(a[2] | 1);
@@ -127,6 +140,16 @@ void zonesFrom(JsonVariantConst d) {
     l.scl = constrain(a[6] | 128, 0, 255);
     l.c1  = (a[7] | 0xFF0000UL) & 0xFFFFFF;
     l.c2  = (a[8] | 0x00A000UL) & 0xFFFFFF;
+    l.flags = a.size() > 9 ? (uint8_t)(a[9] | 0) : 0;
+    const char *t = a.size() > 10 && a[10].is<const char *>() ? a[10].as<const char *>() : nullptr;
+    if (t) {
+      size_t n = strnlen(t, STATE_TEXT_BYTES - 1);
+      l.text = (char *)malloc(n + 1);
+      if (l.text) { memcpy(l.text, t, n); l.text[n] = 0; }
+    }
+    l.target = a.size() > 11 ? (uint32_t)(a[11] | 0UL) : 0;
+    if (a.size() > 15 && fxIsText(l.fx)) for (int k = 0; k < 4; k++) l.box[k] = (int16_t)constrain(a[12 + k].as<long>(), -32767L, 32767L);
+    else { l.box[0] = 1; l.box[1] = 0; l.box[2] = 1; l.box[3] = 0; }
   }
   zoneLooksId = d["zonesId"] | 0UL;
 }
@@ -139,6 +162,10 @@ void zonesTo(JsonObject o) {
     if (arr.isNull()) arr = o["zones"].to<JsonArray>();
     JsonArray a = arr.add<JsonArray>();
     a.add(z); a.add(l.on); a.add(l.fx); a.add(l.pal); a.add(l.bri); a.add(l.spd); a.add(l.scl); a.add(l.c1); a.add(l.c2);
+    a.add(l.flags);
+    if (l.text) a.add(l.text); else a.add(nullptr);
+    a.add(l.target);
+    for (int k = 0; k < 4; k++) a.add(l.box[k]);
   }
   if (zoneLooksId) o["zonesId"] = zoneLooksId;
 }

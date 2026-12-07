@@ -9,7 +9,8 @@ export interface Schedule {
   days: number[];          // 0 = Sunday ... 6 = Saturday: the days the window starts on
   start: string;           // "HH:MM" local time
   end: string;             // "HH:MM"; at or before start = runs past midnight
-  shows: UUID[];           // played in this order, looping
+  shows: UUID[];           // shows and scenes (scene.ts), played in this order, looping
+  sceneMinutes?: number;   // how long each scene in the list plays (one scene on its own: the whole window)
   after: 'off' | 'look';   // when the window ends: all LEDs off, or back to the normal look
 }
 
