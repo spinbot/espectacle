@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.16.8
 
 - Scenes: a new Scenes tab to set what each prop (or group of props) shows, with no timeline. Pick a scene as the normal look on the Look tab (or Home Assistant's new Scene select), or add scenes to schedules alongside shows. Needs the server running; the updated controller firmware loops them smoothly.
 - Website: a Lights on switch on the Look tab (like the app's Power). Off, only props that always show their own look stay lit.
