@@ -15,8 +15,12 @@ import type { Streamer } from './streamer.js';
 import type { Speakers } from './speakers.js';
 
 const OTHER_ZONE = 31;
-const LEAD_MS = 1200;          // start shows this far ahead, so every controller is ready
-const GAP_MS = 300;             // pause between shows
+// Start shows this far ahead of now once they're loaded. A controller whose start arrives late still joins at
+// the right point (the start is in its own clock), so this only needs to cover the start messages.
+const LEAD_MS = 350;
+const GAP_MS = 0;               // pause between shows
+const MUSIC_HEAD_MAX = 8000;    // start a repeated show's song up to this much early (the speaker is slow to start)
+const QUEUE_AHEAD_MS = 1500;    // a repeated show without music: sent this early, to start exactly as it ends
 const REALIGN_MS = [4000, 12000];   // check the speaker's position again this long into the song
 const REALIGN_MIN = 120;        // and move the lights if they're this far out
 
@@ -63,19 +67,23 @@ export class Scheduler {
   private nextCache: { minute: number; value: ScheduleStatus['next'] } = { minute: -1, value: null };
   private musicOn = false;                     // the speaker is playing a song we started
   private realignTimers: NodeJS.Timeout[] = [];
+  private speakerStartMs = 0;                  // how long the speaker last took to start a song (learned)
 
   constructor(private project: () => AppData, private controllers: Controllers, private streamer?: Streamer, private speakers?: Speakers) {}
 
-  /** Runs `f` when the current show (and the pause after it) is over, following any realignment. */
-  private afterShow(f: () => void) {
+  /**
+   * Runs `f` when the current show (and the pause after it) is over, following any realignment; `earlyMs`
+   * before that when the next show's music should be asked for ahead (the speaker takes a while to start).
+   */
+  private afterShow(f: () => void, earlyMs = 0) {
     clearTimeout(this.showTimer);
     const wait = () => {
-      const left = (this.current?.endsAt ?? 0) + GAP_MS - Date.now();
+      const left = (this.current?.endsAt ?? 0) + GAP_MS - earlyMs - Date.now();
       if (left > 50) { this.showTimer = setTimeout(wait, left); return; }     // moved later by realign()
       this.showTimer = undefined;
       f();
     };
-    const left = (this.current?.endsAt ?? Date.now() + 1000) + GAP_MS - Date.now();
+    const left = (this.current?.endsAt ?? Date.now() + 1000) + GAP_MS - earlyMs - Date.now();
     this.showTimer = setTimeout(wait, Math.max(left, 0));
   }
 
@@ -400,7 +408,8 @@ export class Scheduler {
     }).filter((x): x is Item => !!x);
     if (!list.length) { this.message = 'None of this schedule\'s shows or scenes exist any more.'; return; }
     const at = this.current ? list.findIndex(x => x.id === this.current!.show.id) : -1;
-    const item = list[(at + 1) % list.length];
+    const idx = (at + 1) % list.length;
+    const item = list[idx];
     this.normal = null;
     if (item.scene) {
       // A scene on its own holds the whole window (started afresh before it runs out); in a list, it plays
@@ -408,13 +417,31 @@ export class Scheduler {
       const seconds = list.length === 1 ? SCENE_SECONDS - 300 : Math.max(0.5, s.sceneMinutes ?? 10) * 60;
       await this.startShow(sceneAsShow(item.scene), { scene: true, seconds });
     } else {
-      await this.startShow(normaliseShow(item.show!));
+      // The same show again, already on the controllers and they can queue it: it starts exactly as the
+      // last one ends (they carry on until then).
+      const prev = this.current;
+      const at = prev && !prev.scene && prev.show.id === item.id && prev.endsAt > Date.now() + 200 && this.allQueue(data) ? prev.endsAt : undefined;
+      await this.startShow(normaliseShow(item.show!), { at });
     }
-    this.afterShow(() => { void this.advance(s.id); });
+    // The same show again next: with music, ask the speaker for the song a little early, so it is playing
+    // when this one ends; without, send it ahead to controllers that can queue it.
+    const following = list[(idx + 1) % list.length];
+    const music = !!item.show?.audioFile && !!this.speakers?.enabled;
+    const early = !item.show || following.id !== item.id ? 0
+      : music ? Math.min(MUSIC_HEAD_MAX, Math.round(this.speakerStartMs * 0.8))
+      : this.allQueue(data) ? QUEUE_AHEAD_MS : 0;
+    this.afterShow(() => { void this.advance(s.id); }, early);
   }
 
   /** Compiles, loads and starts one show on every ready controller, and its music on the speaker. */
-  private async startShow(show: Show, opts: { scene?: boolean; seconds?: number } = {}) {
+  /** Every controller that's online can queue a show's repeat (firmware with "showQueue"). */
+  private allQueue(data: AppData) {
+    const online = data.controllers.filter(c => this.controllers.status.has(c.id));
+    return online.length > 0 && online.every(c => !!this.controllers.status.get(c.id)?.showQueue);
+  }
+
+  /** at: show time 0 at this wall-clock time (a queued repeat) rather than just after it's loaded. */
+  private async startShow(show: Show, opts: { scene?: boolean; seconds?: number; at?: number } = {}) {
     this.realignTimers.forEach(clearTimeout);
     this.realignTimers = [];
     const data = this.project();
@@ -451,13 +478,14 @@ export class Scheduler {
       await this.sendGeometry(c.id, c.host, layout);
       await this.load(c.id, c.host, this.uploadFor(c.id, cur));
     }));
-    cur.t0 = Date.now() + LEAD_MS;
+    cur.t0 = opts.at != null && opts.at > Date.now() + 100 ? opts.at : Date.now() + LEAD_MS;
     // The music: start it, then start the lights from where the speaker says the song is.
     let song: { zero: number; url: string; asked: number } | null = null;
     if (this.speakers?.enabled && show.audioFile) {
       try {
         song = await this.speakers.play(show.audioFile);
         this.musicOn = true;
+        this.speakerStartMs = Math.max(0, song.zero - song.asked);
         cur.t0 = song.zero + show.latencyMs + this.speakers.delayMs;
       } catch (e) {
         const m = `Music for "${show.name}": ${(e as Error).message}. Playing the lights without it.`;
@@ -498,7 +526,7 @@ export class Scheduler {
   private async advance(scheduleId: string) {
     if (this.activeId !== scheduleId) return;
     const s = this.project().schedule?.items.find(x => x.id === scheduleId);
-    if (!s || this.busy) { this.showTimer = setTimeout(() => this.advance(scheduleId), 1000); return; }
+    if (!s || this.busy) { this.showTimer = setTimeout(() => this.advance(scheduleId), 100); return; }
     this.busy = true;
     try { await this.next(s); } catch (e) { console.error('scheduler:', e); } finally { this.busy = false; }
   }

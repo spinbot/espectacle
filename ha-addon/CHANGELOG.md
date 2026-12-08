@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+
+- Schedules: much shorter pauses between shows. A show repeated with the updated firmware runs straight on with no gap; a repeated show with music asks the speaker for the song early, so it's playing when the last one ends.
 ## 1.16.8
 
 - Scenes: a new Scenes tab to set what each prop (or group of props) shows, with no timeline. Pick a scene as the normal look on the Look tab (or Home Assistant's new Scene select), or add scenes to schedules alongside shows. Needs the server running; the updated controller firmware loops them smoothly.

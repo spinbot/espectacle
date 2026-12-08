@@ -194,6 +194,7 @@ static void handleInfo() {
   d["zoneLooks"] = true;               // props can have their own looks: POST /api/zones (firmware 1.16+)
   d["zoneText"] = true;                // ... fixed ones, and Marquee / Countdown on them
   d["scenes"] = true;                  // POST /api/show/play {"scene": true} loops (the normal look as a scene)
+  d["showQueue"] = true;               // POST /api/show/play with a later start while it plays: carries on until then
   d["zonesId"] = zoneLooksId;
   d["offLeds"] = true;
   d["khz"] = true;                     // strings have a bit speed ("khz" in /api/config, 400-800)                 // strings can have LEDs that always stay dark ("off" in /api/config)
