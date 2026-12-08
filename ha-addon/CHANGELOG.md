@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.16.9
 
 - Schedules: much shorter pauses between shows. A show repeated with the updated firmware runs straight on with no gap; a repeated show with music asks the speaker for the song early, so it's playing when the last one ends.
 ## 1.16.8
