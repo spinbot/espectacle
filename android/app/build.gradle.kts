@@ -19,7 +19,7 @@ val screens = project.hasProperty("screens")
 if (screens) apply(plugin = "app.cash.paparazzi")
 
 // Version from the release tag (v1.15.0 -> 1.15.0, version code 11500), else from the line below.
-val version = (System.getenv("GITHUB_REF_NAME")?.takeIf { it.matches(Regex("v\\d+\\.\\d+\\.\\d+")) }?.removePrefix("v")) ?: "1.16.9"
+val version = (System.getenv("GITHUB_REF_NAME")?.takeIf { it.matches(Regex("v\\d+\\.\\d+\\.\\d+")) }?.removePrefix("v")) ?: "1.16.10"
 val code = version.split(".").map { it.toInt() }.let { (a, b, c) -> a * 10000 + b * 100 + c }
 
 android {
