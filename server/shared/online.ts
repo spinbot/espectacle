@@ -44,7 +44,8 @@ export function nextChristmas(now: number, timeZone: string): number {
 
 /**
  * The countdown's text. `text` is "<while counting>\n<when it gets there>"; with no line break, text containing a %
- * is the while-counting part, anything else the message at the end. While counting: the text with %d (days), %D
+ * is the while-counting part, anything else the message at the end. While counting: the text with %d (days: calendar
+ * days, or whole days with %h/%m/%s), %D
  * ("24 days", "1 day", the clock on the last day), %h, %m, %s (hours 0-23, minutes, seconds), %t (HH:MM:SS) and %%
  * filled in; by default "24 DAYS", then "05:12:09" on the last day. At the end: the message, by default "MERRY
  * CHRISTMAS". Same as countdownText() in firmware/src/effects.cpp.
@@ -53,11 +54,14 @@ export function countdownText(target: number, now: number, text?: string | null)
   const { during, after } = splitCountdownText(text);
   const ms = target - now;
   if (ms <= 0) return after || 'MERRY CHRISTMAS';
-  const sec = Math.floor(ms / 1000), days = Math.floor(sec / 86400), two = (n: number) => String(n).padStart(2, '0');
+  // Calendar days (9 December to Christmas is 16, whatever the time), or whole days left when the text
+  // also shows hours, minutes or seconds; the last day (under 24 h) shows the clock.
+  const sec = Math.floor(ms / 1000), whole = Math.floor(sec / 86400), cal = Math.floor((sec + 86399) / 86400);
+  const days = /%[hms]/.test(during) ? whole : cal, two = (n: number) => String(n).padStart(2, '0');
   const clock = `${two(Math.floor(sec / 3600) % 24)}:${two(Math.floor(sec / 60) % 60)}:${two(sec % 60)}`;
-  if (!during) return days ? `${days} DAY${days === 1 ? '' : 'S'}` : clock;
+  if (!during) return whole ? `${cal} DAY${cal === 1 ? '' : 'S'}` : clock;
   return during.replace(/%(.)/g, (m, c: string) =>
-    c === 'd' ? String(days) : c === 'D' ? (days ? `${days} day${days === 1 ? '' : 's'}` : clock)
+    c === 'd' ? String(days) : c === 'D' ? (whole ? `${cal} day${cal === 1 ? '' : 's'}` : clock)
       : c === 'h' ? String(Math.floor(sec / 3600) % 24) : c === 'm' ? two(Math.floor(sec / 60) % 60)
       : c === 's' ? two(sec % 60) : c === 't' ? clock : c === '%' ? '%' : m);
 }

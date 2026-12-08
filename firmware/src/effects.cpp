@@ -228,7 +228,7 @@ static char *putClock(char *o, const char *end, uint32_t sec) {
 }
 // The countdown's text. `text` is "<while counting>\n<when it gets there>"; with no line break, text containing
 // a % is the while-counting part, anything else the message at the end (as before). While counting: the given
-// text with %d (days), %D ("24 days", "1 day", the clock on the last day), %h, %m, %s (hours 0-23, minutes,
+// text with %d (days: calendar days, or whole days with %h/%m/%s), %D ("24 days", "1 day", the clock on the last day), %h, %m, %s (hours 0-23, minutes,
 // seconds), %t (HH:MM:SS) and %% filled in; by default "24 DAYS", then "05:12:09" on the last day. At the end: the
 // message, by default "MERRY CHRISTMAS". Same as countdownText() in server/shared/online.ts.
 static void countdownText(char *out, int size, uint32_t target, uint64_t wallMs, const char *text) {
@@ -245,16 +245,23 @@ static void countdownText(char *out, int size, uint32_t target, uint64_t wallMs,
   if (ms <= 0) {
     o = putStr(o, end, *after ? after : "MERRY CHRISTMAS");
   } else {
-    uint32_t sec = (uint32_t)(ms / 1000), days = sec / 86400;
+    // Days: calendar days, as people count them (9 December to Christmas is 16, whatever the time), or
+    // whole days left when the text also shows hours, minutes or seconds ("15 days 6 hours"). The last
+    // day (under 24 h) shows the clock.
+    uint32_t sec = (uint32_t)(ms / 1000), whole = sec / 86400, cal = (sec + 86399) / 86400;
+    bool parts = false;
+    for (const char *p = during; p + 1 < duringEnd; p++)
+      if (*p == '%' && (p[1] == 'h' || p[1] == 'm' || p[1] == 's')) parts = true;
+    uint32_t days = parts ? whole : cal;
     if (during == duringEnd) {
-      if (days) { o = putUint(o, end, days); o = putStr(o, end, days == 1 ? " DAY" : " DAYS"); }
+      if (whole) { o = putUint(o, end, cal); o = putStr(o, end, cal == 1 ? " DAY" : " DAYS"); }
       else o = putClock(o, end, sec);
     } else {
       for (const char *p = during; p < duringEnd && o < end; p++) {
         if (*p != '%' || p + 1 >= duringEnd) { *o++ = *p; continue; }
         switch (*++p) {
           case 'd': o = putUint(o, end, days); break;
-          case 'D': if (days) { o = putUint(o, end, days); o = putStr(o, end, days == 1 ? " day" : " days"); }
+          case 'D': if (whole) { o = putUint(o, end, cal); o = putStr(o, end, cal == 1 ? " day" : " days"); }
                     else o = putClock(o, end, sec);
                     break;
           case 'h': o = putUint(o, end, sec / 3600 % 24); break;

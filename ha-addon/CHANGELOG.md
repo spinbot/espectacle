@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+
+- Countdown: counts calendar days (9 December to Christmas is 16, not 15). With hours, minutes or seconds in the text (%h, %m, %s), %d stays whole days left. Needs the updated controller firmware.
 ## 1.16.9
 
 - Schedules: much shorter pauses between shows. A show repeated with the updated firmware runs straight on with no gap; a repeated show with music asks the speaker for the song early, so it's playing when the last one ends.
