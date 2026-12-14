@@ -122,7 +122,21 @@ struct ScanView: View {
                 }
                 .controlSize(.large)
 
-                Toggle(isOn: $engine.settings.flash) {
+                Toggle(isOn: Binding(get: { engine.settings.colour && colourCapable },
+                                     set: { engine.settings.colour = $0; if $0 { engine.settings.flash = false } })) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Colour scan (about 3× faster)")
+                            .font(.subheadline)
+                        Text(colourCapable
+                             ? "Lights a red, a green and a blue LED at a time. LEDs it misses are tried again on their own at the end of the pass. Turn it off if coloured lights nearby confuse it."
+                             : "Needs the updated firmware on this prop's controllers.")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .disabled(!colourCapable)
+                Toggle(isOn: Binding(get: { engine.settings.flash },
+                                     set: { engine.settings.flash = $0; if $0 { engine.settings.colour = false } })) {
                     VStack(alignment: .leading, spacing: 1) {
                         Text("Flash each LED")
                             .font(.subheadline)
@@ -280,6 +294,13 @@ struct ScanView: View {
     // MARK: - Actions
 
     private var plant: Plant? { store.data.plants.first { $0.id == plantID } }
+
+    /// Every controller with LEDs on this prop can light colours (firmware with `scanColor`).
+    private var colourCapable: Bool {
+        guard let plant else { return false }
+        let ids = Set(store.strings(of: plant).map { $0.controller.id })
+        return !ids.isEmpty && ids.allSatisfy { store.online[$0]?.scanColor == true }
+    }
 
     private func start() {
         guard let plant else { return }

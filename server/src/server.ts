@@ -126,6 +126,7 @@ export function makeApp() {
       return;
     }
     const before = JSON.stringify(storage.get().data.state);
+    const sceneBefore = storage.get().data.state?.scene ?? null;
     const scenesBefore = JSON.stringify(storage.get().data.scenes ?? []);
     const saved = await storage.put(data as AppData, Number(baseRevision), force === true);
     if (!saved) { res.status(409).json({ error: 'conflict', ...storage.get() }); return; }
@@ -133,7 +134,9 @@ export function makeApp() {
     const lookChanged = JSON.stringify((data as AppData).state) !== before;
     if (lookChanged) void propLooks.clear();
     // A scene as the normal look: the server puts it on the lights (chosen, edited, brightness or power).
-    if (lookChanged || JSON.stringify((data as AppData).scenes ?? []) !== scenesBefore) void scheduler.lookChanged();
+    // A scene (or None) picked during a schedule (the app): it takes over until the schedule's window ends.
+    if (((data as AppData).state?.scene ?? null) !== sceneBefore && scheduler.takesPriority) void scheduler.takeOver();
+    else if (lookChanged || JSON.stringify((data as AppData).scenes ?? []) !== scenesBefore) void scheduler.lookChanged();
     res.json({ revision: saved.revision, updated: saved.updated });
     announce();
     scheduler.poke();
@@ -188,6 +191,8 @@ export function makeApp() {
   app.get('/api/schedule/status', (_req, res) => { res.json(scheduler.status()); });
   app.post('/api/schedule/pause', async (_req, res) => { await scheduler.pause(); res.json(scheduler.status()); });
   app.post('/api/schedule/resume', async (_req, res) => { await scheduler.resume(); res.json(scheduler.status()); });
+  // The Scene picker: a look picked by hand takes over from a playing schedule (until its window ends).
+  app.post('/api/schedule/takeover', async (_req, res) => { await scheduler.takeOver(); res.json(scheduler.status()); });
   // ---- devices and firmware (over-the-air updates) ----
   app.get('/api/devices', async (_req, res) => {
     const files = await firmware.list();

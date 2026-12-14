@@ -479,6 +479,7 @@ struct DeviceInfo: Codable {
     var chip: String?           // e.g. "ESP32-S3", firmware 1.5+
     var offLeds: Bool?          // firmware keeps always-off LEDs dark
     var khz: Bool?              // firmware can send strings at other bit speeds
+    var scanColor: Bool?        // firmware lights several LEDs in colours at once (colour scans)
     var psram: Int?             // bytes
     var pins: [Int]?            // GPIOs this controller allows for LED data, firmware 1.5+
 

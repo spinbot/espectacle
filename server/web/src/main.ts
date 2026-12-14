@@ -647,26 +647,62 @@ async function setScene(id: string | null) {
   if (!$('tab-look').hidden) selectTab('look');     // (the direction arrow goes with the effect)
 }
 
-/** The Look tab's scene picker; with a scene chosen, the single-effect controls are hidden. */
+/**
+ * The Look tab's scene picker; with a scene chosen, the single-effect controls are hidden. While a
+ * schedule's window is open it also offers "Scheduled": picking a scene (or None) takes over until the
+ * window ends, Scheduled goes back to the schedule.
+ */
 function syncScenePicker() {
   const sel = $<HTMLSelectElement>('look-scene');
   const scenes = scenesOf(data);
   const cur = findScene(data, data.state.scene);
-  sel.innerHTML = `<option value="">None – one effect for everything</option>${scenes.map(x => `<option value="${x.id}">${escapeHtml(x.name)}</option>`).join('')}`;
-  sel.value = cur?.id ?? '';
+  const st = schedStatus;
+  const windowOpen = !!st?.active || !!st?.pausedUntilEnd;
+  sel.innerHTML = (windowOpen ? `<option value="${SCHEDULED}">Scheduled${st?.active ? ` – ${escapeHtml(st.active.name)}` : ''}</option>` : '')
+    + `<option value="">None – one effect for everything</option>${scenes.map(x => `<option value="${x.id}">${escapeHtml(x.name)}</option>`).join('')}`;
+  if (document.activeElement !== sel) sel.value = st?.active ? SCHEDULED : cur?.id ?? '';
   $('look-effect').hidden = !!cur;
   const note = $('scene-note');
-  note.hidden = !cur && scenes.length > 0;
-  note.innerHTML = cur
+  note.hidden = !cur && !windowOpen && scenes.length > 0;
+  note.innerHTML = st?.active
+    ? `The schedule <b>${escapeHtml(st.active.name)}</b> is playing. Pick a scene (or None) to show that instead until the
+       schedule's time is up; <i>Scheduled</i> goes back to it.`
+    : cur
     ? `The lights show the scene <b>${escapeHtml(cur.name)}</b> whenever no show or schedule is playing (your ESPectacle server
        plays it, so it needs to be running). Edit it on the Scenes tab; pick <i>None</i> to go back to one effect.`
+      + (st?.pausedUntilEnd ? ' A schedule is paused until its time is up: <i>Scheduled</i> goes back to it.' : '')
+      + (data.state.on === false ? ' <b>Lights on is off</b>, so it isn\'t showing now.' : '')
+    : st?.pausedUntilEnd ? 'A schedule is paused until its time is up: <i>Scheduled</i> goes back to it.'
     : 'No scenes yet: make one on the Scenes tab to show different effects on different props.';
 }
 
+const SCHEDULED = '__scheduled';
+type SchedStatus = { active?: { name: string } | null; pausedUntilEnd?: boolean; show?: { name: string } | null; manual?: boolean };
+let schedStatus: SchedStatus | null = null;
+/** The schedule's state for the scene picker (now, then every 10 s while the Look tab shows). */
+async function refreshSchedStatus() {
+  try {
+    const r = await fetch('/api/schedule/status', { credentials: 'same-origin' });
+    const st = r.ok ? await r.json() as SchedStatus : null;
+    if (JSON.stringify(st) !== JSON.stringify(schedStatus)) { schedStatus = st; syncScenePicker(); }
+  } catch { /* no server (the demo) */ }
+}
+setInterval(() => { if (!$('tab-look').hidden && !document.hidden) void refreshSchedStatus(); }, 10000);
+
 function setupScenePicker() {
   const sel = $<HTMLSelectElement>('look-scene');
-  sel.onchange = () => { void setScene(sel.value || null); };
+  sel.onchange = async () => {
+    if (sel.value === SCHEDULED) {
+      await fetch('/api/schedule/resume', { method: 'POST', credentials: 'same-origin' }).catch(() => {});
+    } else {
+      await setScene(sel.value || null);       // (during a schedule this takes over until its time is up)
+    }
+    await refreshSchedStatus();
+    sel.blur();
+    syncScenePicker();
+  };
   syncScenePicker();
+  void refreshSchedStatus();
 }
 
 function buildSchedule() {

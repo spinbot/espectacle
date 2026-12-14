@@ -58,6 +58,8 @@ export class Actions {
       rgb: [(s.c1 >> 16) & 255, (s.c1 >> 8) & 255, s.c1 & 255] as [number, number, number],
       text: s.text == null ? null : textFont(s.text).body,
       scene: findScene(d, s.scene)?.name ?? null,
+      scheduled: !!st.active,                 // a schedule is playing (the Scene picker shows "Scheduled")
+      scheduleWindow: !!st.active || !!st.pausedUntilEnd,
       scenes: scenesOf(d).map(x => x.name),
       show: playing,
       showManual: !!st.manual,
@@ -186,7 +188,9 @@ export class Actions {
     await this.propLooks.clear();         // the main look is for every prop (the controllers clear theirs too)
     const saved = await this.storage.put(data, env.revision, true);
     if (saved) this.announce();
-    if (s.scene || this.scheduler.playingNormalScene) {
+    if (u.scene !== undefined && this.scheduler.takesPriority) {
+      await this.scheduler.takeOver();            // a scene (or None) picked during a schedule: show it now
+    } else if (s.scene || this.scheduler.playingNormalScene) {
       await this.scheduler.showNormalLook();      // the scene (or back from one) – unless a schedule or show is on
     } else {
       this.streamer.setLive(s);
@@ -219,6 +223,9 @@ export class Actions {
     setTimeout(() => this.changed(), show.duration * 1000 + 3000);
     return this.state();
   }
+
+  /** Back to the schedule (the Scene picker's "Scheduled"): what it's due to play starts now. */
+  async resumeSchedule() { await this.scheduler.resume(); this.changed(); return this.state(); }
 
   async stopShow() { await this.scheduler.stopNow(); this.changed(); return this.state(); }
 

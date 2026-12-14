@@ -132,6 +132,10 @@ the yard itself (that uses LiDAR): on Android, type each prop's position on the 
    old one). If a green LED looks wrong, tap it in the prop's 3D preview to un-flag it – it turns
    orange and is included in the next top-up scan. Tap again to undo. On the scan screen itself,
    tapping a green or yellow marker discards that LED so the next pass locates it again.
+   **Colour scan** (about 3× faster; needs the updated firmware) lights a red, a green and a blue LED at
+   a time, far apart along the wire, and finds each by its colour; any it misses are tried again on their
+   own at the end of the pass. If a string's colour order (GRB/RGB) is set wrong, colours get swapped and
+   LEDs mixed up, so fix that first; turn it off if coloured lights nearby confuse it.
    For the stubborn ones there are two more tools on the scan screen. **Flash each LED** blinks
    every LED three times against a dark frame and only accepts it if it is seen in the same place
    at least twice (slower, far fewer false readings). **Place LEDs by hand** steps along the wire
@@ -240,6 +244,10 @@ dark. The 3D view shows the scene while you edit it.
   whenever no show or schedule is playing; *None* goes back to one effect. Power and brightness still apply,
   and props that always show their own look keep it. Home Assistant has a **Scene** select for this
   (`select.espectacle_scene`) and `POST /api/ha/look {scene}` takes a name.
+- **During a schedule** the picker (website, app and Home Assistant) shows **Scheduled**. Picking a scene (or
+  None) shows it straight away and stops the schedule until its time is up; picking *Scheduled* goes back to
+  it and starts what it's due to play (`POST /api/schedule/resume`; `POST /api/schedule/takeover` makes the
+  normal look take over).
 - **In schedules**: add scenes to a schedule's list like shows. A scene on its own shows for the whole
   window; in a list, each scene shows for the schedule's *scene time* (10 minutes unless you change it).
 
@@ -272,7 +280,7 @@ built-in effects and shows (with the app's brightness and current limit still ap
 | GET/POST | `/api/state` | `{on, fx, pal, bri, spd, scl, c1, c2, dir, t}` – any subset; `t` = epoch ms; `dir` = `[dx,dy,dz]` direction of travel for moving effects (unit vector, 4096 = 1; +X right, +Y up, +Z towards the street) or `null` for the effect's default. Text effects (firmware 1.15+): `text`, `target` (countdown, epoch ms) and `box` `[across min, across max, up min, up max]`, the picture's extent over every LED that shares it (see `server/shared/textfx.ts`); without `text` the server streams the effect |
 | POST | `/api/sync` | `{t}` – set the clock when NTP is unavailable |
 | POST | `/api/scan?on=1\|0` | Enter/leave scan mode (all dark) |
-| POST | `/api/solo?s=&i=&v=` | Light one LED (`i=-1` all off); replies after the LED has changed |
+| POST | `/api/solo?s=&i=&v=` | Light one LED (`i=-1` all off); replies after the LED has changed. Newer firmware (`scanColor` in `/api/info`): `?m=s.i.rrggbb,…` lights up to 4 LEDs at once in those colours (colour scans) |
 | POST | `/api/positions?offset=&total=[&final=1&base=&id=]` | `{g8:[x,y,z,h,ang,rad,d3,zone,…], zf:[…]}` – 8 integers per LED (see `Geo` in `effects.h`); `zone` is the prop, for show tracks; `zf` (last chunk) is each prop's box, 7 integers per zone (see `Frame`) |
 | DELETE | `/api/positions` | Forget the map |
 | GET | `/api/networks` | Scan for WiFi networks |

@@ -195,6 +195,7 @@ static void handleInfo() {
   d["zoneText"] = true;                // ... fixed ones, and Marquee / Countdown on them
   d["scenes"] = true;                  // POST /api/show/play {"scene": true} loops (the normal look as a scene)
   d["showQueue"] = true;               // POST /api/show/play with a later start while it plays: carries on until then
+  d["scanColor"] = true;               // POST /api/solo?m=...: several LEDs at once in colours (colour scans)
   d["zonesId"] = zoneLooksId;
   d["offLeds"] = true;
   d["khz"] = true;                     // strings have a bit speed ("khz" in /api/config, 400-800)                 // strings can have LEDs that always stay dark ("off" in /api/config)
@@ -348,10 +349,34 @@ static void handleScan() {
 // POST /api/solo?s=<string>&i=<index>&v=<0..255>   (i=-1: all off)
 // Replies only after the LED data has been clocked out, so the app can
 // time its camera capture from the response.
+// ... or several at once in colours: POST /api/solo?m=<s>.<i>.<rrggbb>,<s>.<i>.<rrggbb>,... (at most 4; hex
+// colour; firmware with "scanColor" in /api/info), the rest off.
 static void handleSolo() {
   int s = server.arg("s").toInt();
   int i = server.hasArg("i") ? server.arg("i").toInt() : -1;
   int v = server.hasArg("v") ? constrain(server.arg("v").toInt(), 1, 255) : 128;
+  if (server.hasArg("m")) {
+    ScanLed leds[4];
+    int n = 0;
+    String m = server.arg("m");
+    int at = 0;
+    while (at < (int)m.length() && n < 4) {
+      int comma = m.indexOf(',', at);
+      String part = m.substring(at, comma < 0 ? m.length() : comma);
+      int d1 = part.indexOf('.'), d2 = part.indexOf('.', d1 + 1);
+      if (d1 > 0 && d2 > d1) {
+        leds[n].string = part.substring(0, d1).toInt();
+        leds[n].index = part.substring(d1 + 1, d2).toInt();
+        leds[n].color = strtoul(part.substring(d2 + 1).c_str(), nullptr, 16) & 0xFFFFFF;
+        n++;
+      }
+      if (comma < 0) break;
+      at = comma + 1;
+    }
+    if (!scanLight(leds, n, (uint8_t)v)) return sendErr(400, "no such LED");
+    server.send(200, "text/plain", "OK");
+    return;
+  }
   if (!scanSolo(s, i, (uint8_t)v)) return sendErr(400, "no such LED");
   server.send(200, "text/plain", "OK");
 }

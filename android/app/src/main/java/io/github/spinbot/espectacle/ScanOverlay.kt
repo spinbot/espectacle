@@ -181,11 +181,21 @@ private fun MainPanel(
         Spacer(Modifier.height(6.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
+                Text("Colour scan (about 3× faster)", style = MaterialTheme.typography.bodyMedium)
+                Text(if (s.colourCapable) "A red, a green and a blue LED at a time; misses are tried again on their own"
+                     else "Needs the updated firmware on this prop's controllers", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Switch(checked = settings.colour && s.colourCapable, enabled = s.colourCapable,
+                onCheckedChange = { onSettings(settings.copy(colour = it, flash = if (it) false else settings.flash)) })
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
                 Text("Flash each LED", style = MaterialTheme.typography.bodyMedium)
                 Text("About five times slower, far fewer false readings", style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Switch(checked = settings.flash, onCheckedChange = { onSettings(settings.copy(flash = it)) })
+            Switch(checked = settings.flash, onCheckedChange = { onSettings(settings.copy(flash = it, colour = if (it) false else settings.colour)) })
         }
     }
 }

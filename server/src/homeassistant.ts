@@ -9,6 +9,7 @@ import type { Settings, ServerSettings } from './settings.js';
 const BASE = 'espectacle';
 const OLD_BASE = 'treelights';        // before the rename: its entities are removed on connect
 const NONE = 'None';
+const SCHEDULED = 'Scheduled';      // the Scene select: back to the schedule
 
 export class HomeAssistant {
   private client: MqttClient | null = null;
@@ -84,7 +85,7 @@ export class HomeAssistant {
     });
     conf('select', 'scene', {
       name: 'Scene', icon: 'mdi:palette-swatch-variant', command_topic: `${BASE}/scene/set`, state_topic: `${BASE}/scene/state`,
-      options: [NONE, ...st.scenes],
+      options: [SCHEDULED, NONE, ...st.scenes],
     });
     conf('switch', 'schedules', {
       name: 'Schedules', icon: 'mdi:calendar-clock', command_topic: `${BASE}/schedules/set`, state_topic: `${BASE}/schedules/state`,
@@ -153,7 +154,7 @@ export class HomeAssistant {
     }), true);
     this.pub(`${BASE}/show/state`, st.show && st.shows.includes(st.show) ? st.show : NONE, true);
     this.pub(`${BASE}/schedules/state`, st.schedules ? 'ON' : 'OFF', true);
-    this.pub(`${BASE}/scene/state`, st.scene && st.scenes.includes(st.scene) ? st.scene : NONE, true);
+    this.pub(`${BASE}/scene/state`, st.scheduled ? SCHEDULED : st.scene && st.scenes.includes(st.scene) ? st.scene : NONE, true);
     this.pub(`${BASE}/message/state`, st.message ?? '', true);
     for (const p of st.props) {
       this.pub(`${BASE}/prop/${propKey(p.id)}/state`, JSON.stringify({
@@ -226,7 +227,10 @@ export class HomeAssistant {
           if (payload === NONE) await this.actions.stopShow(); else await this.actions.playShow(payload);
           break;
         case `${BASE}/schedules/set`: await this.actions.setSchedules(payload === 'ON'); break;
-        case `${BASE}/scene/set`: await this.actions.setLook({ scene: payload === NONE ? null : payload }); break;
+        case `${BASE}/scene/set`:
+          if (payload === SCHEDULED) await this.actions.resumeSchedule();
+          else await this.actions.setLook({ scene: payload === NONE ? null : payload });
+          break;
         case `${BASE}/message/set`: this.actions.message(payload); break;
         case `${BASE}/stop/press`: await this.actions.stopShow(); break;
       }

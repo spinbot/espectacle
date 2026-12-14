@@ -51,6 +51,17 @@ class Controller(private val host: String) {
 
     /** Lights exactly one LED (index < 0: all dark). Returns once the LED has physically changed. */
     fun solo(string: Int, index: Int, value: Int) { post("/api/solo?i=$index&s=$string&v=$value", 2000) }
+
+    /** Colour scans: lights these LEDs at once, each in its colour (0xRRGGBB), the rest dark. */
+    fun soloColours(leds: List<Triple<Int, Int, Int>>) {
+        val m = leds.joinToString(",") { (s, i, c) -> "$s.$i.${"%06x".format(c and 0xFFFFFF)}" }
+        post("/api/solo?m=$m", 2000)
+    }
+
+    /** Whether the firmware lights several LEDs in colours at once (colour scans). */
+    fun canScanColours(): Boolean = try {
+        org.json.JSONObject(Http.request("http://$host/api/info", timeoutMs = 3000)).optBoolean("scanColor", false)
+    } catch (e: Exception) { false }
 }
 
 data class PropSummary(val id: String, val name: String, val leds: Int, val drawn: Boolean, val scanned: Boolean, val good: Int)

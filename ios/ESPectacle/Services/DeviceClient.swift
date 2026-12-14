@@ -90,6 +90,13 @@ struct DeviceClient {
     }
 
     /// Lights exactly one LED (index < 0: all dark). Returns once the LED has physically changed.
+    /// Colour scans: lights these LEDs at once, each in its colour (0xRRGGBB), and turns the rest off
+    /// (firmware with `scanColor`).
+    func soloColours(_ leds: [(string: Int, index: Int, colour: Int)]) async throws {
+        let m = leds.map { "\($0.string).\($0.index).\(String(format: "%06x", $0.colour & 0xFFFFFF))" }.joined(separator: ",")
+        try await request("POST", "/api/solo", query: ["m": m], timeout: 2)
+    }
+
     func solo(string: Int, index: Int, value: Int) async throws {
         try await request("POST", "/api/solo",
                           query: ["s": String(string), "i": String(index), "v": String(value)], timeout: 2)

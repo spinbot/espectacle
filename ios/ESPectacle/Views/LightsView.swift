@@ -4,6 +4,9 @@ import SwiftUI
 struct LightsView: View {
     @EnvironmentObject var store: TreeStore
     @EnvironmentObject var sync: ServerSync
+    @State private var schedulePlaying: String?     // the schedule playing now (the picker shows "Scheduled")
+    @State private var schedulePaused = false        // one is stopped until its time is up
+    private static let scheduled = "__scheduled"
 
     private var effect: LightEffect { LightEffect.named(store.data.state.fx) }
     private let columns = [GridItem(.adaptive(minimum: 96), spacing: 10)]
@@ -22,10 +25,13 @@ struct LightsView: View {
                     slider("Brightness", "sun.max", value: $store.data.state.bri)
                 }
 
-                if !store.data.sceneList.isEmpty || store.data.state.scene != nil {
+                if !store.data.sceneList.isEmpty || store.data.state.scene != nil || schedulePlaying != nil || schedulePaused {
                     Section {
-                        Picker("Scene", selection: Binding(get: { store.data.state.scene ?? "" },
-                                                           set: { store.data.state.scene = $0.isEmpty ? nil : $0 })) {
+                        Picker("Scene", selection: Binding(get: { schedulePlaying != nil ? Self.scheduled : store.data.state.scene ?? "" },
+                                                           set: { pickScene($0) })) {
+                            if schedulePlaying != nil || schedulePaused {
+                                Text(schedulePlaying.map { "Scheduled – \($0)" } ?? "Scheduled").tag(Self.scheduled)
+                            }
                             Text("None – one effect").tag("")
                             ForEach(store.data.sceneList) { Text($0.name).tag($0.id) }
                             if let id = store.data.state.scene, store.data.sceneName(id) == nil {
@@ -33,7 +39,9 @@ struct LightsView: View {
                             }
                         }
                     } footer: {
-                        if store.data.state.scene != nil && !sync.enabled {
+                        if let name = schedulePlaying {
+                            Text("The schedule \(name) is playing. Pick a scene (or None) to show that instead until its time is up; Scheduled goes back to it.")
+                        } else if store.data.state.scene != nil && !sync.enabled {
                             Text("Scenes are played by your ESPectacle server: turn on server sync (Controllers → Server).")
                                 .foregroundStyle(.orange)
                         } else if store.data.state.scene != nil {
@@ -115,6 +123,13 @@ struct LightsView: View {
                 }
             }
             .navigationTitle("Lights")
+            .task(id: sync.enabled) {
+                // The schedule's state for the scene picker, while this tab shows.
+                while !Task.isCancelled {
+                    await refreshSchedule()
+                    try? await Task.sleep(nanoseconds: 10_000_000_000)
+                }
+            }
             .onChange(of: store.data.state) {
                 store.stateChanged()
             }
@@ -128,6 +143,32 @@ struct LightsView: View {
             Slider(value: Binding(get: { Double(value.wrappedValue) },
                                   set: { value.wrappedValue = Int($0.rounded()) }),
                    in: 0...255)
+        }
+    }
+
+    private func refreshSchedule() async {
+        let st = await sync.scheduleStatus()
+        schedulePlaying = st?.playing
+        schedulePaused = st?.paused ?? false
+    }
+
+    /// A pick in the scene picker. During a schedule a scene (or None) takes over until its time is up:
+    /// a new choice reaches the server with the next sync (which takes over); the same one asks it directly.
+    private func pickScene(_ value: String) {
+        if value == Self.scheduled {
+            Task { await sync.resumeSchedule(); await refreshSchedule() }
+            return
+        }
+        let new: String? = value.isEmpty ? nil : value
+        let playing = schedulePlaying != nil
+        if new == store.data.state.scene {
+            if playing { Task { await sync.takeOverSchedule(); await refreshSchedule() } }
+        } else {
+            store.data.state.scene = new
+            if playing {
+                schedulePlaying = nil                 // (shows the pick now; the server confirms after the sync)
+                Task { try? await Task.sleep(nanoseconds: 4_000_000_000); await refreshSchedule() }
+            }
         }
     }
 

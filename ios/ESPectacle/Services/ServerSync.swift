@@ -104,6 +104,26 @@ final class ServerSync: ObservableObject {
         return list.compactMap { $0["name"] as? String }
     }
 
+    /// The schedule now, for the Lights tab's scene picker: the one playing (nil: none), and whether one is
+    /// stopped until its time is up. nil: no server.
+    func scheduleStatus() async -> (playing: String?, paused: Bool)? {
+        guard enabled, let reply = try? await request("GET", "/api/schedule/status", timeout: 8), reply.0 == 200,
+              let j = reply.1 as? [String: Any] else { return nil }
+        return ((j["active"] as? [String: Any])?["name"] as? String, j["pausedUntilEnd"] as? Bool ?? false)
+    }
+
+    /// Back to the schedule: what it's due to play starts now.
+    func resumeSchedule() async {
+        guard enabled else { return }
+        _ = try? await request("POST", "/api/schedule/resume", timeout: 15)
+    }
+
+    /// The normal look (as the server has it) takes over from a playing schedule until its time is up.
+    func takeOverSchedule() async {
+        guard enabled else { return }
+        _ = try? await request("POST", "/api/schedule/takeover", timeout: 15)
+    }
+
     /// Props' fixed looks on the server (nil: no server or it can't be reached). `eligible`: the props (ids,
     /// lower-case) that can have one: the first 30 with mapped LEDs.
     func propLooks() async -> (looks: [String: [String: Any]], eligible: Set<String>)? {

@@ -16,6 +16,8 @@ struct ScanSettings: Equatable {
     var threshold = 45                   // minimum brightness jump (0..255) to count as "seen"
     var maxStepCm: Double = 10           // neighbouring LEDs further apart than this are treated as bad
     var flash = false                    // blink each LED three times and only accept sightings that repeat
+    var colour = false                   // light a red, a green and a blue LED at once (about 3x faster); the
+                                         // ones not seen are tried again on their own at the end of the pass
 }
 
 /// The green LEDs either side of the one being placed by hand, for "line up between them".
@@ -86,12 +88,18 @@ final class ScanEngine: NSObject, ObservableObject, ARSessionDelegate {
     private var keep = Set<Int>()            // saved LEDs whose positions are kept as they are
     private var skip = Set<Int>()            // kept LEDs that aren't lit at all (the rest are anchors)
     private var alignment: Solver.Alignment? // this session's world space -> the saved map's space
-    private var order: [Int] = []
+    private var order: [[Int]] = []          // each step: the LEDs lit together (empty: all dark)
     private var cursor = 0
-    private var current: ScanTarget?        // LED lit right now; nil while capturing the dark reference
-    private var litHost: String?
+    private var current: [ScanTarget] = []   // LEDs lit right now (one, or red/green/blue); empty: dark
+    private var litHosts = Set<String>()
+    private var colourSteps = 0              // colour pass: steps before the single retries
+    private var retried = false              // ... and whether those were added
+    private var passSeen = Set<Int>()        // LEDs seen in this pass
     private var prev = [UInt8]()
     private var cur = [UInt8]()
+    private var prevC = [UInt8]()            // colour passes: R, G, B per sample, as `prev` / `cur`
+    private var curC = [UInt8]()
+    private var havePrevC = false
     private var havePrev = false
     private var observations: [[Observation]] = []
     private var solved: [SolvedLED?] = []
@@ -230,6 +238,7 @@ final class ScanEngine: NSObject, ObservableObject, ARSessionDelegate {
             self.cancelled = false
             self.seen = 0
             self.havePrev = false
+            self.havePrevC = false
             // Only LEDs that still need locating: not kept from the saved map, and not
             // already seen from two sides in this session.
             let todo = (0..<self.targets.count).filter { i in
@@ -244,16 +253,25 @@ final class ScanEngine: NSObject, ObservableObject, ARSessionDelegate {
                 }
                 return
             }
+            self.colourSteps = 0
+            self.retried = false
+            self.passSeen = []
             if s.flash {
-                // dark, lit, dark, lit, dark, lit for each LED; -1 means "all dark"
-                self.order = todo.flatMap { [-1, $0, -1, $0, -1, $0] }
+                // dark, lit, dark, lit, dark, lit for each LED
+                self.order = todo.flatMap { [[], [$0], [], [$0], [], [$0]] }
+            } else if s.colour && todo.count >= 3 {
+                // Three LEDs per step, far apart along the wire: red from the first third, green from the
+                // second, blue from the last. Every controller involved must light colours (scanColor).
+                let n = (todo.count + 2) / 3
+                self.order = (0..<n).map { k in [k, k + n, k + 2 * n].filter { $0 < todo.count }.map { todo[$0] } }
+                self.colourSteps = self.order.count
             } else {
-                self.order = todo       // step along the wire in order
+                self.order = todo.map { [$0] }      // step along the wire in order
             }
             self.pending = []
             self.pendingLED = -1
             self.cursor = -1
-            self.current = nil
+            self.current = []
             self.allOff { ok in
                 if ok { self.settle() } else { self.endPass(error: "Could not reach this prop's controller. Check it is powered and on WiFi.") }
             }
@@ -266,7 +284,7 @@ final class ScanEngine: NSObject, ObservableObject, ARSessionDelegate {
 
     private func allOff(_ done: @escaping (Bool) -> Void) {
         step = .waitingAck
-        litHost = nil
+        litHosts = []
         let hostList = hosts, others = otherHosts
         Task {
             var ok = true
@@ -292,13 +310,19 @@ final class ScanEngine: NSObject, ObservableObject, ARSessionDelegate {
                 self.seenThisPass = s
             }
         }
+        if cursor >= order.count, colourSteps > 0, !retried {
+            // Colour pass: LEDs its colour steps didn't see get another go on their own, in white.
+            retried = true
+            let missed = order.prefix(colourSteps).flatMap { $0 }.filter { !passSeen.contains($0) }
+            order += missed.map { [$0] }
+        }
         guard cursor < order.count else {
             endPass(error: nil)
             return
         }
-        let k = order[cursor]
-        if k >= 0 && k != pendingLED { flushPending() }
-        light(k >= 0 ? targets[k] : nil, attempt: 1)
+        let ks = order[cursor]
+        if let k = ks.first, k != pendingLED { flushPending() }
+        light(ks.map { targets[$0] }, attempt: 1)
     }
 
     /// Flash mode: an LED only counts as seen if at least two of its blinks were detected
@@ -322,23 +346,38 @@ final class ScanEngine: NSObject, ObservableObject, ARSessionDelegate {
         seen += 1
     }
 
-    /// Lights one LED, or with nil makes everything dark (used as the reference frame in flash mode).
-    private func light(_ t: ScanTarget?, attempt: Int) {
+    /// The colours of a colour step's LEDs, in order: red, green, blue.
+    private static let stepColours = [0xFF0000, 0x00FF00, 0x0000FF]
+
+    /// Lights one LED (white), a colour step's LEDs (red, green, blue), or with none makes everything
+    /// dark (the reference frame in flash mode).
+    private func light(_ group: [ScanTarget], attempt: Int) {
         step = .waitingAck
-        let previousHost = litHost
+        let previousHosts = litHosts
         let value = qSettings.ledValue
         let everyHost = hosts
         Task {
             var ok = true
             do {
-                if let t {
-                    if let p = previousHost, p != t.host {
-                        try await DeviceClient(host: p).solo(string: 0, index: -1, value: 1)
-                    }
-                    try await DeviceClient(host: t.host).solo(string: t.string, index: t.index, value: value)
-                } else {
-                    for h in (previousHost.map { [$0] } ?? everyHost) {
+                if group.isEmpty {
+                    for h in (previousHosts.isEmpty ? Set(everyHost) : previousHosts) {
                         try await DeviceClient(host: h).solo(string: 0, index: -1, value: 1)
+                    }
+                } else {
+                    let groupHosts = Set(group.map { $0.host })
+                    for h in previousHosts.subtracting(groupHosts) {
+                        try await DeviceClient(host: h).solo(string: 0, index: -1, value: 1)
+                    }
+                    if group.count == 1 {
+                        let t = group[0]
+                        try await DeviceClient(host: t.host).solo(string: t.string, index: t.index, value: value)
+                    } else {
+                        // Each controller lights its share in its colours (and turns its last ones off).
+                        for h in groupHosts {
+                            let mine = group.enumerated().filter { $0.element.host == h }
+                                .map { (string: $0.element.string, index: $0.element.index, colour: Self.colour(Self.stepColours[$0.offset], value)) }
+                            try await DeviceClient(host: h).soloColours(mine)
+                        }
                     }
                 }
             } catch {
@@ -348,11 +387,11 @@ final class ScanEngine: NSObject, ObservableObject, ARSessionDelegate {
                 if self.cancelled {
                     self.endPass(error: nil)
                 } else if ok {
-                    self.current = t
-                    if let t { self.litHost = t.host }
+                    self.current = group
+                    self.litHosts = Set(group.map { $0.host })
                     self.settle()
                 } else if attempt < 3 {
-                    self.light(t, attempt: attempt + 1)
+                    self.light(group, attempt: attempt + 1)
                 } else {
                     self.endPass(error: "Lost contact with a controller during the scan.")
                 }
@@ -360,10 +399,16 @@ final class ScanEngine: NSObject, ObservableObject, ARSessionDelegate {
         }
     }
 
+    /// A full colour at the scan brightness (each channel scaled to `value` / 255).
+    private static func colour(_ c: Int, _ value: Int) -> Int {
+        let r = (c >> 16 & 0xFF) * value / 255, g = (c >> 8 & 0xFF) * value / 255, b = (c & 0xFF) * value / 255
+        return r << 16 | g << 8 | b
+    }
+
     private func endPass(error: String?) {
         guard !isIdle else { return }
         step = .idle
-        current = nil
+        current = []
         flushPending()
         pendingLED = -1
         if seen > 0 { pass += 1 }
@@ -808,6 +853,35 @@ final class ScanEngine: NSObject, ObservableObject, ARSessionDelegate {
 
         let src = raw.assumingMemoryBound(to: UInt8.self)
         let thr = qSettings.threshold
+        // Colour steps: R, G, B per sample as well (plane 1 = Cb Cr at half resolution, which matches the
+        // luma samples taken every 2nd pixel).
+        let colourPass = colourSteps > 0
+        if colourPass {
+            if curC.count != sw * sh * 3 {
+                curC = [UInt8](repeating: 0, count: sw * sh * 3)
+                prevC = curC
+                havePrevC = false
+            }
+            if let craw = CVPixelBufferGetBaseAddressOfPlane(pb, 1), Self.lumaStride == 2 {
+                let cbpr = CVPixelBufferGetBytesPerRowOfPlane(pb, 1)
+                let csrc = craw.assumingMemoryBound(to: UInt8.self)
+                let cw = CVPixelBufferGetWidthOfPlane(pb, 1), ch = CVPixelBufferGetHeightOfPlane(pb, 1)
+                curC.withUnsafeMutableBufferPointer { c in
+                    for y in 0..<min(sh, ch) {
+                        let lrow = src + y * st * bpr
+                        let crow = csrc + y * cbpr
+                        var o = y * sw * 3
+                        for x in 0..<min(sw, cw) {
+                            let Y = Int(lrow[x * st]), cb = Int(crow[x * 2]) - 128, cr = Int(crow[x * 2 + 1]) - 128
+                            c[o] = UInt8(clamping: Y + (1436 * cr) >> 10)
+                            c[o + 1] = UInt8(clamping: Y - (352 * cb + 731 * cr) >> 10)
+                            c[o + 2] = UInt8(clamping: Y + (1815 * cb) >> 10)
+                            o += 3
+                        }
+                    }
+                }
+            }
+        }
         var best = 0, bx = 0, by = 0, over = 0
         cur.withUnsafeMutableBufferPointer { c in
             prev.withUnsafeBufferPointer { p in
@@ -828,20 +902,31 @@ final class ScanEngine: NSObject, ObservableObject, ARSessionDelegate {
             }
         }
 
-        let hadPrev = havePrev
+        let hadPrev = havePrev, hadPrevC = havePrevC
         defer {
             swap(&prev, &cur)
             havePrev = true
+            if colourPass { swap(&prevC, &curC); havePrevC = true }
         }
 
         let T = frame.camera.transform
         let origin = SIMD3<Float>(T.columns.3.x, T.columns.3.y, T.columns.3.z)
-        guard let target = current else {
+        guard let target = current.first else {
             if viewer == nil { viewer = origin }    // where the user stood for the first pass
             return
         }
-        // Nothing lit up, or far too much changed (camera moved, room light switched).
-        guard hadPrev, best > 0, over < sw * sh / 50 else { return }
+        // Far too much changed (camera moved, room light switched).
+        guard hadPrev, over < sw * sh / 50 else { return }
+        if current.count > 1 {
+            guard hadPrevC else { return }
+            for (k, t) in current.enumerated() {
+                if let spot = colourSpot(channel: k, sw: sw, sh: sh, thr: thr) {
+                    record(t, u: (spot.x + 0.5) * Float(st), v: (spot.y + 0.5) * Float(st), strength: spot.strength, frame: frame, origin: origin)
+                }
+            }
+            return
+        }
+        guard best > 0 else { return }       // nothing lit up
 
         // Brightness-weighted centre of the spot.
         var sx: Float = 0, sy: Float = 0, sum: Float = 0
@@ -860,7 +945,44 @@ final class ScanEngine: NSObject, ObservableObject, ARSessionDelegate {
         guard sum > 0 else { return }
         let u = (sx / sum + 0.5) * Float(st)        // full-resolution pixel coordinates
         let v = (sy / sum + 0.5) * Float(st)
+        record(target, u: u, v: v, strength: Float(best), frame: frame, origin: origin)
+    }
 
+    /// A colour step's spot for one LED: where its colour (channel 0 red, 1 green, 2 blue) rose most while
+    /// the other two didn't (a white change, or another colour, doesn't count), brightness-weighted, in
+    /// sample coordinates.
+    private func colourSpot(channel k: Int, sw: Int, sh: Int, thr: Int) -> (x: Float, y: Float, strength: Float)? {
+        let o1 = (k + 1) % 3, o2 = (k + 2) % 3
+        func score(_ i: Int) -> Int {
+            let d = Int(curC[i * 3 + k]) - Int(prevC[i * 3 + k])
+            guard d > thr else { return 0 }
+            let a = max(0, Int(curC[i * 3 + o1]) - Int(prevC[i * 3 + o1]))
+            let b = max(0, Int(curC[i * 3 + o2]) - Int(prevC[i * 3 + o2]))
+            return max(0, d - (a + b) / 2)
+        }
+        var best = 0, bx = 0, by = 0
+        for y in 0..<sh {
+            for x in 0..<sw {
+                let v = score(y * sw + x)
+                if v > best { best = v; bx = x; by = y }
+            }
+        }
+        guard best > thr / 2 else { return nil }
+        var sx: Float = 0, sy: Float = 0, sum: Float = 0
+        let half = best / 2, r = 8
+        for y in max(0, by - r)...min(sh - 1, by + r) {
+            for x in max(0, bx - r)...min(sw - 1, bx + r) {
+                let v = score(y * sw + x)
+                if v >= half { sx += Float(x) * Float(v); sy += Float(y) * Float(v); sum += Float(v) }
+            }
+        }
+        guard sum > 0 else { return nil }
+        return (sx / sum, sy / sum, Float(best))
+    }
+
+    /// A sighting of `target` at full-resolution pixel (u, v): its ray (and LiDAR point) in world space.
+    private func record(_ target: ScanTarget, u: Float, v: Float, strength: Float, frame: ARFrame, origin: SIMD3<Float>) {
+        let T = frame.camera.transform
         // Pixel -> ray. ARKit camera space: +X right, +Y up, -Z forward; image Y runs downwards.
         let K = frame.camera.intrinsics
         let local = SIMD3<Float>((u - K[2][0]) / K[0][0], -(v - K[2][1]) / K[1][1], -1)
@@ -868,12 +990,13 @@ final class ScanEngine: NSObject, ObservableObject, ARSessionDelegate {
         let dir = simd_normalize(SIMD3<Float>(d4.x, d4.y, d4.z))
 
         let hit = lidarPoint(frame, u: u, v: v, local: local)
-        let sighting = Observation(origin: origin, dir: dir, lidar: hit, strength: Float(best), pass: pass)
+        let sighting = Observation(origin: origin, dir: dir, lidar: hit, strength: strength, pass: pass)
         if qSettings.flash {
             pendingLED = target.global
             pending.append(sighting)
         } else {
             observations[target.global].append(sighting)
+            passSeen.insert(target.global)
             seen += 1
         }
     }

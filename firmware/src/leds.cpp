@@ -59,7 +59,9 @@ static bool      darkShown = false;
 
 static bool      scanning = false;
 static uint32_t  scanLast = 0;
-static int       soloString = -1, soloIndex = -1;
+#define SCAN_LIT 4                     // LEDs lit at once while scanning (colour scans: one per colour)
+static int       soloString[SCAN_LIT], soloIndex[SCAN_LIT];
+static uint8_t   soloCount = 0;
 static uint32_t  identifyUntil = 0;
 
 // Adafruit_NeoPixel's type is the byte position of each colour: (W << 6) | (R << 4) | (G << 2) | B, with
@@ -239,7 +241,7 @@ void ledsBegin() {
       geo = nullptr; fb = nullptr; total = 0;
     }
   }
-  scanning = false; soloString = soloIndex = -1; darkShown = false;
+  scanning = false; soloCount = 0; darkShown = false;
   if (total && !loadPositions()) synthGeo();
 }
 
@@ -515,32 +517,44 @@ void scanSet(bool on) {
   if (on) showStop();
   scanning = on;
   scanLast = millis();
-  soloString = soloIndex = -1;
+  soloCount = 0;
   darkShown = false;
   if (total) { clearAll(); showAll(); }
 }
 bool scanActive() { return scanning; }
 
 bool scanSolo(int s, int i, uint8_t v) {
+  ScanLed one = {s, i, SCAN_WHITE};
+  return scanLight(i >= 0 ? &one : nullptr, i >= 0 ? 1 : 0, v);
+}
+
+// Lights the given LEDs (and nothing else on this controller), each white at `v` or in its own colour.
+// Only the strings that change are sent.
+bool scanLight(const ScanLed *leds, int n, uint8_t v) {
   if (!scanning) scanSet(true);
   scanLast = millis();
-  int prevString = soloString;
-  if (soloString >= 0 && soloIndex >= 0) strips[soloString]->setPixelColor(soloIndex, 0, 0, 0, 0);
-  soloString = soloIndex = -1;
-
+  uint8_t mask = 0;
+  for (uint8_t k = 0; k < soloCount; k++) {
+    strips[soloString[k]]->setPixelColor(soloIndex[k], 0, 0, 0, 0);
+    mask |= 1 << soloString[k];
+  }
+  soloCount = 0;
   bool ok = true;
-  if (i >= 0) {
-    if (s < 0 || s >= cfg.nStrings || i >= cfg.strings[s].count) ok = false;
-    else if (stringLedOff(cfg.strings[s], i)) { /* disabled: stays dark */ }
-    else {
+  for (int k = 0; k < n && k < SCAN_LIT; k++) {
+    int s = leds[k].string, i = leds[k].index;
+    if (i < 0) continue;
+    if (s < 0 || s >= cfg.nStrings || i >= cfg.strings[s].count) { ok = false; continue; }
+    if (stringLedOff(cfg.strings[s], i)) continue;              // disabled: stays dark
+    uint32_t c = leds[k].color;
+    if (c == SCAN_WHITE) {
       if (isRgbw[s]) strips[s]->setPixelColor(i, 0, 0, 0, v);
       else           strips[s]->setPixelColor(i, v, v, v);
-      soloString = s; soloIndex = i;
+    } else {
+      strips[s]->setPixelColor(i, (c >> 16) & 0xFF, (c >> 8) & 0xFF, c & 0xFF, 0);   // (RGBW: white chip off)
     }
+    soloString[soloCount] = s; soloIndex[soloCount] = i; soloCount++;
+    mask |= 1 << s;
   }
-  uint8_t mask = 0;
-  if (prevString >= 0) mask |= 1 << prevString;
-  if (soloString >= 0) mask |= 1 << soloString;
   if (mask) transmit(mask);
   return ok;
 }

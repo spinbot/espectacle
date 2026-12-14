@@ -22,6 +22,8 @@ data class ScanSettings(
     var threshold: Int = 45,         // minimum brightness jump (0..255) to count as "seen"
     var maxStepCm: Int = 10,         // neighbouring LEDs further apart than this are treated as bad
     var flash: Boolean = false,      // blink each LED three times and only accept sightings that repeat
+    var colour: Boolean = false,     // light a red, a green and a blue LED at once (about 3x faster); the ones
+                                     // not seen are tried again on their own at the end of the pass
 )
 
 data class ScanSummary(val total: Int = 0, val triangulated: Int = 0, val depth: Int = 0, val interpolated: Int = 0, val missing: Int = 0) {
@@ -47,10 +49,20 @@ data class EngineState(
     val lineFrom: Int = -1,
     val lineTo: Int = -1,
     val canUndoLine: Boolean = false,
+    val colourCapable: Boolean = false,   // every controller on the prop can do colour scans
 )
 
 /** A marker drawn over the camera view where an LED was located (world space). */
 class Marker(val p: Vec3, val quality: Int, val led: Int)
+
+/** A colour step's LEDs: red, green, blue. */
+private val STEP_COLOURS = intArrayOf(0xFF0000, 0x00FF00, 0x0000FF)
+
+/** A full colour at the scan brightness (each channel scaled to value / 255). */
+private fun scaled(c: Int, value: Int): Int {
+    val r = (c shr 16 and 0xFF) * value / 255; val g = (c shr 8 and 0xFF) * value / 255; val b = (c and 0xFF) * value / 255
+    return (r shl 16) or (g shl 8) or b
+}
 
 /** Marker colours beyond the qualities: put on a line by hand, and the LED being stepped to. */
 const val MARKER_PLACED = 10
@@ -95,10 +107,13 @@ class ScanEngine(
     private val keep = HashSet<Int>()                   // saved LEDs whose positions are kept as they are
     private val skip = HashSet<Int>()                   // kept LEDs that aren't lit at all (the rest are anchors)
     private var alignment: Solver.Alignment? = null
-    private var order: List<Int> = emptyList()
+    private var order: MutableList<List<Int>> = mutableListOf()   // each step: the LEDs lit together (empty: dark)
     private var cursor = 0
-    private var current: ScanTarget? = null             // LED lit right now; null while capturing the dark reference
-    private var litHost: String? = null
+    private var current: List<ScanTarget> = emptyList()  // LEDs lit right now (one, or red/green/blue); empty: dark
+    private var litHosts: Set<String> = emptySet()
+    private var colourSteps = 0                          // colour pass: steps before the single retries
+    private var retried = false
+    private val passSeen = HashSet<Int>()                // LEDs seen in this pass
     private val finder = SpotFinder()
     private var observations: MutableList<MutableList<Observation>> = mutableListOf()
     private var solved: List<SolvedLED?> = emptyList()
@@ -161,7 +176,12 @@ class ScanEngine(
         publish { copy(passRunning = false, passCount = 0, resultsReady = false, errorMessage = null,
             summary = ScanSummary(total = targets.size, triangulated = keep.size, missing = targets.size - keep.size)) }
         val every = hosts + otherHosts
-        net.execute { for (h in every) try { Controller(h).setScan(true) } catch (e: Exception) { } }
+        val mine = hosts
+        net.execute {
+            for (h in every) try { Controller(h).setScan(true) } catch (e: Exception) { }
+            val colourOk = mine.isNotEmpty() && mine.all { Controller(it).canScanColours() }
+            post { publish { copy(colourCapable = colourOk) } }
+        }
     }
 
     /** Hands the LEDs back to their own effects. Safe to call from any thread. */
@@ -190,11 +210,21 @@ class ScanEngine(
             return@post
         }
         publish { copy(passRunning = true, progress = 0f, seenThisPass = 0, errorMessage = null) }
-        // flash: dark, lit, dark, lit, dark, lit for each LED (-1 = all dark); otherwise along the wire in order
-        order = if (settings.flash) todo.flatMap { listOf(-1, it, -1, it, -1, it) } else todo
+        colourSteps = 0; retried = false; passSeen.clear()
+        order = when {
+            // flash: dark, lit, dark, lit, dark, lit for each LED
+            settings.flash -> todo.flatMap { listOf(emptyList(), listOf(it), emptyList(), listOf(it), emptyList(), listOf(it)) }.toMutableList()
+            // colour: three LEDs per step, far apart along the wire (red, green, blue from each third)
+            settings.colour && state.colourCapable && todo.size >= 3 -> {
+                val n = (todo.size + 2) / 3
+                (0 until n).map { k -> listOf(k, k + n, k + 2 * n).filter { it < todo.size }.map { todo[it] } }
+                    .toMutableList().also { colourSteps = it.size }
+            }
+            else -> todo.map { listOf(it) }.toMutableList()      // along the wire in order
+        }
         pending.clear(); pendingLED = -1
         cursor = -1
-        current = null
+        current = emptyList()
         allOff { ok -> if (ok) settle() else endPass("Could not reach this prop's controller. Check it is powered and on WiFi.") }
     }
 
@@ -202,7 +232,7 @@ class ScanEngine(
 
     private fun allOff(done: (Boolean) -> Unit) {
         step = Step.WaitingAck
-        litHost = null
+        litHosts = emptySet()
         val mine = hosts; val others = otherHosts
         net.execute {
             var ok = true
@@ -220,10 +250,16 @@ class ScanEngine(
             val p = cursor.toFloat() / max(1, order.size); val s = seen
             publish { copy(progress = minOf(1f, p), seenThisPass = s) }
         }
+        if (cursor >= order.size && colourSteps > 0 && !retried) {
+            // Colour pass: LEDs its colour steps didn't see get another go on their own, in white.
+            retried = true
+            order.addAll(order.take(colourSteps).flatten().filter { it !in passSeen }.map { listOf(it) })
+        }
         if (cursor >= order.size) { endPass(null); return }
-        val k = order[cursor]
-        if (k >= 0 && k != pendingLED) flushPending()
-        light(if (k >= 0) targets[k] else null, 1)
+        val ks = order[cursor]
+        val k = ks.firstOrNull()
+        if (k != null && k != pendingLED) flushPending()
+        light(ks.map { targets[it] }, 1)
     }
 
     /** Flash mode: an LED only counts if at least two of its blinks were seen in the same direction. */
@@ -250,27 +286,38 @@ class ScanEngine(
         }
     }
 
-    /** Lights one LED, or with null makes everything dark (the reference frame in flash mode). */
-    private fun light(t: ScanTarget?, attempt: Int) {
+    /** Lights one LED (white), a colour step's LEDs (red, green, blue), or none (the dark reference frame). */
+    private fun light(group: List<ScanTarget>, attempt: Int) {
         step = Step.WaitingAck
-        val previousHost = litHost
+        val previousHosts = litHosts
         val value = settings.ledValue
         val every = hosts
         net.execute {
             val ok = try {
-                if (t != null) {
-                    if (previousHost != null && previousHost != t.host) Controller(previousHost).solo(0, -1, 1)
-                    Controller(t.host).solo(t.string, t.index, value)
+                if (group.isEmpty()) {
+                    for (h in (previousHosts.ifEmpty { every.toSet() })) Controller(h).solo(0, -1, 1)
                 } else {
-                    for (h in (previousHost?.let { listOf(it) } ?: every)) Controller(h).solo(0, -1, 1)
+                    val groupHosts = group.map { it.host }.toSet()
+                    for (h in previousHosts - groupHosts) Controller(h).solo(0, -1, 1)
+                    if (group.size == 1) {
+                        val t = group[0]
+                        Controller(t.host).solo(t.string, t.index, value)
+                    } else {
+                        // Each controller lights its share in its colours (and turns its last ones off).
+                        for (h in groupHosts) {
+                            val mine = group.withIndex().filter { it.value.host == h }
+                                .map { Triple(it.value.string, it.value.index, scaled(STEP_COLOURS[it.index], value)) }
+                            Controller(h).soloColours(mine)
+                        }
+                    }
                 }
                 true
             } catch (e: Exception) { false }
             post {
                 when {
                     cancelled -> endPass(null)
-                    ok -> { current = t; if (t != null) litHost = t.host; settle() }
-                    attempt < 3 -> light(t, attempt + 1)
+                    ok -> { current = group; litHosts = group.map { it.host }.toSet(); settle() }
+                    attempt < 3 -> light(group, attempt + 1)
                     else -> endPass("Lost contact with a controller during the scan.")
                 }
             }
@@ -280,7 +327,7 @@ class ScanEngine(
     private fun endPass(error: String?) {
         if (step == Step.Idle) return
         step = Step.Idle
-        current = null
+        current = emptyList()
         flushPending()
         pendingLED = -1
         if (seen > 0) pass++
@@ -571,23 +618,34 @@ class ScanEngine(
     /** Compares this frame with the previous captured one and records a new bright spot as a sighting of `current`. */
     private fun capture(frame: Frame, camera: Camera) {
         val image: Image = try { frame.acquireCameraImage() } catch (e: NotYetAvailableException) { return }
-        val spot: Spot?
+        val spots: List<Spot?>
         val w: Int; val h: Int
         try {
             w = image.width; h = image.height
             val yPlane = image.planes[0]
-            spot = finder.analyse(yPlane.buffer, yPlane.rowStride, yPlane.pixelStride, w, h, settings.threshold)
+            // Colour passes keep the colours of every frame (each is the next one's reference).
+            val chroma = if (colourSteps > 0 && image.planes.size >= 3)
+                Chroma(image.planes[1].buffer, image.planes[2].buffer, image.planes[1].rowStride, image.planes[1].pixelStride) else null
+            spots = finder.analyse(yPlane.buffer, yPlane.rowStride, yPlane.pixelStride, w, h, settings.threshold,
+                chroma, if (current.size > 1) current.size else 0)
         } finally {
             image.close()
         }
         val pose = camera.pose
         val origin = Vec3(pose.tx(), pose.ty(), pose.tz())
-        val target = current
-        if (target == null) {
+        if (current.isEmpty()) {
             if (viewer == null) viewer = origin      // where the user stood for the first pass
             return
         }
-        if (spot == null) return
+        for ((k, target) in current.withIndex()) {
+            val spot = spots.getOrNull(k) ?: continue
+            record(frame, camera, target, spot, w, h, origin)
+        }
+    }
+
+    /** A sighting of `target` at `spot` (pixels of the w x h CPU image): its ray (and depth point) in world space. */
+    private fun record(frame: Frame, camera: Camera, target: ScanTarget, spot: Spot, w: Int, h: Int, origin: Vec3) {
+        val pose = camera.pose
 
         // Pixel -> ray. The camera pose is OpenGL style (+X right, +Y up, -Z forward, relative to the image
         // as read out), and the intrinsics are for this CPU image; image Y runs downwards.
@@ -606,6 +664,7 @@ class ScanEngine(
             pending.add(sighting)
         } else {
             observations[target.global].add(sighting)
+            passSeen.add(target.global)
             seen++
         }
     }

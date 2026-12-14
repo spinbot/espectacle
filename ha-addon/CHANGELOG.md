@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- LED scanning: a Colour scan option (iPhone and Android) lights a red, a green and a blue LED at a time, about 3x faster. Needs the updated controller firmware.
+- Scene picker (website, app, Home Assistant): during a schedule it shows "Scheduled". Picking a scene or None shows it straight away until the schedule's time is up; picking Scheduled goes back to the schedule.
+
 ## 1.16.10
 
 - Countdown: counts calendar days (9 December to Christmas is 16, not 15). With hours, minutes or seconds in the text (%h, %m, %s), %d stays whole days left. Needs the updated controller firmware.

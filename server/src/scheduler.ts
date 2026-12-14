@@ -151,7 +151,37 @@ export class Scheduler {
   /** Starts the current window again after a pause. */
   async resume() {
     this.pausedId = null;
+    for (let i = 0; i < 100 && this.busy; i++) await new Promise(r => setTimeout(r, 100));
     await this.tick();
+  }
+
+  /** A schedule's window is open and playing (not stopped until it ends), or a show started by hand is. */
+  get takesPriority() { return !!this.activeId || !!this.manual; }
+
+  /**
+   * A look picked by hand (a scene, or one effect) while a schedule or a show started by hand is playing:
+   * the schedule stops until its window ends (Scheduled / resume() brings it back) and the normal look
+   * shows now.
+   */
+  async takeOver() {
+    for (let i = 0; i < 100 && this.busy; i++) await new Promise(r => setTimeout(r, 100));
+    this.busy = true;
+    try {
+      const s = activeSchedule(this.project().schedule, new Date());
+      if (s) this.pausedId = s.id;
+      if (this.current) this.streamer?.stopShow();
+      this.stopMusic();
+      clearTimeout(this.showTimer);
+      this.activeId = null;
+      this.manual = null;
+      this.current = null;
+      this.normal = null;
+      this.message = null;
+      console.log('scheduler: a look picked by hand takes over until the schedule\'s window ends');
+      await this.applyNormal(true);
+    } finally {
+      this.busy = false;
+    }
   }
 
   /** Something changed (a save): re-check now rather than within 5 s. */
@@ -310,7 +340,9 @@ export class Scheduler {
    * plain look. keepZones: props with their own look keep it.
    */
   async showNormalLook() {
-    await this.waitIdle();
+    // Take the lock with no pause between seeing it free and taking it (a save calls this and then pokes
+    // the schedule check, which would otherwise start the same scene alongside).
+    for (let i = 0; i < 100 && this.busy; i++) await new Promise(r => setTimeout(r, 100));
     if (this.activeId || this.manual) return;           // it comes back when they end
     this.busy = true;
     try { await this.applyNormal(true); } finally { this.busy = false; }

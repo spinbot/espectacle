@@ -13,6 +13,10 @@ bool     ledsMapped();           // true when real 3D positions are loaded
 void     scanSet(bool on);
 bool     scanActive();
 bool     scanSolo(int string, int index, uint8_t value);   // index < 0 = all off
+// Several LEDs at once (colour scans: a red, a green and a blue one; at most 4), the rest off.
+#define SCAN_WHITE 0xFFFFFFFFUL           // ScanLed.color: white at the given value (the W chip on RGBW)
+struct ScanLed { int string; int index; uint32_t color; };
+bool     scanLight(const ScanLed *leds, int n, uint8_t value);
 
 void     identifyStart();        // blink each string in its own colour for a few seconds
 
