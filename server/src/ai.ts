@@ -82,14 +82,29 @@ export class AiShows {
     const previous = note && this.plans[showId] ? { plan: this.plans[showId], note } : undefined;
     const { system, user } = buildPrompt(song, describeSong(song), data, direction, previous);
     const model = await this.pickModel();
-    const reply = await this.call<{ content: { type: string; name?: string; input?: unknown }[]; stop_reason?: string }>('POST', '/messages', {
+    type Reply = { content: { type: string; name?: string; input?: unknown; text?: string }[]; stop_reason?: string };
+    const ask = (forced: boolean) => this.call<Reply>('POST', '/messages', {
       model, max_tokens: 16000, system,
-      tools: [PLAN_TOOL], tool_choice: { type: 'tool', name: PLAN_TOOL.name },
+      tools: [PLAN_TOOL], tool_choice: forced ? { type: 'tool', name: PLAN_TOOL.name } : { type: 'auto' },
       messages: [{ role: 'user', content: user }],
     });
+    let reply: Reply;
+    try {
+      reply = await ask(true);
+    } catch (e) {
+      // Some models can't be made to use a particular tool: let it choose (the instructions ask for make_show).
+      if (!/tool_choice/i.test((e as Error).message)) throw e;
+      reply = await ask(false);
+    }
     const use = reply.content?.find(c => c.type === 'tool_use' && c.name === PLAN_TOOL.name);
-    if (!use?.input) throw new Error(reply.stop_reason === 'max_tokens' ? 'Claude\'s plan was too long. Try a simpler direction.' : 'Claude didn\'t return a plan. Try again.');
-    const plan = use.input as ShowPlan;
+    let plan = use?.input as ShowPlan | undefined;
+    if (!plan) {
+      // Answered in text instead: take the plan from the JSON in it, if there is one.
+      const text = (reply.content ?? []).filter(c => c.type === 'text').map(c => c.text ?? '').join('\n');
+      const a = text.indexOf('{'), b = text.lastIndexOf('}');
+      try { if (a >= 0 && b > a) plan = JSON.parse(text.slice(a, b + 1)) as ShowPlan; } catch { /* not JSON */ }
+    }
+    if (!plan) throw new Error(reply.stop_reason === 'max_tokens' ? 'Claude\'s plan was too long. Try a simpler direction.' : 'Claude didn\'t return a plan. Try again.');
     if (!Array.isArray(plan.sections)) throw new Error('Claude\'s plan had no sections. Try again.');
     const { tracks, warnings } = expandPlan(plan, song, data);
     if (!tracks.length) throw new Error(`Claude's plan didn't produce any clips${warnings.length ? `: ${warnings.slice(0, 3).join('; ')}` : ''}.`);
