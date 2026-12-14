@@ -233,6 +233,21 @@ To edit on another device: *Shows → Share project…* on the iPhone (AirDrop o
 *Import project…* on the iPad/Mac. Importing replaces everything on that device, including its
 controllers list, props, yard scan, shows and music.
 
+## Create with AI
+
+In the show editor, **Create with AI** (below Show settings) has Claude light a show to its music. The website
+works out the song's shape from the music – tempo and beats, sections where the loudness changes (verse,
+chorus, drop…), how loud each is and which way it's heading, and the biggest hits – and the server sends that,
+your props (shape, size, place) and the effects to Claude with your direction ("warm and gentle, big finish",
+"keep the mega tree on Spiral"). Claude answers with a plan – for each section, layers of effects on props,
+each following the music with a pattern: steady, pulse on the beat, alternate between two halves, chase along
+props, build up prop by prop, or flash on the hits – and the server turns that into tracks and clips on the
+beat grid, so the timing comes from the music, not from guesswork. It replaces the show's tracks (*Undo* brings
+them back); edit it like any show, or ask Claude to *Change it* ("less flashing in the verses"). It needs the
+music on the show and an Anthropic API key in **Settings → AI** (console.anthropic.com; each show costs a few
+cents to some tens of cents of API use). The key stays on the server; the model is the newest Sonnet on the
+account unless you name one there.
+
 ## Scenes (what each prop shows)
 
 Website → **Scenes** tab. A scene is like a show without a timeline or music: tracks, each on some props (or

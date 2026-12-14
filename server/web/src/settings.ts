@@ -8,6 +8,7 @@ interface ServerSettings {
   messages: { plants: string[]; seconds: number; color: number; scale: number; font?: number };
   build: { wifiSsid: string; wifiPassword: string; serverUrl: string; wifiPasswordSet?: boolean };
   music: { enabled: boolean; haUrl: string; token: string; entity: string; volume: number; delayMs: number; tokenSet?: boolean };
+  ai?: { key: string; model: string; keySet?: boolean };
   mqttStatus?: string;
 }
 
@@ -75,6 +76,16 @@ export async function renderSettings(box: HTMLElement, data: () => AppData) {
       <label class="field">Try it with <select data-test-show>${showsOf(d).filter(x => x.audioFile).map(x => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('') || '<option value="">(no shows with music)</option>'}</select></label>
       <div class="row" style="align-self:end"><button data-test-music class="secondary">Play</button><button data-stop-music class="secondary">Stop</button></div>
     </div>
+
+    <h2>AI (Create with AI)</h2>
+    <p class="hint">The show editor's <i>Create with AI</i> asks Claude to light a show to its music. It needs an Anthropic API
+      key (console.anthropic.com → API keys); each show costs a few cents to some tens of cents of API use. The key
+      stays on this server.</p>
+    <div class="grid2">
+      <label class="field">API key <input data-ai="key" type="password" autocomplete="new-password" placeholder="${s.ai?.keySet ? '(unchanged)' : 'sk-ant-…'}"></label>
+      <label class="field">Model <input data-ai="model" placeholder="(automatic: the newest Sonnet)" value="${esc(s.ai?.model ?? '')}"></label>
+    </div>
+    <div class="row"><button data-save-ai>Save</button>${s.ai?.keySet ? '<button data-clear-ai class="secondary">Remove the key</button>' : ''} <span class="sub" data-ai-status>${s.ai?.keySet ? 'A key is set.' : ''}</span></div>
 
     <h2>Home Assistant</h2>
     <p class="hint">With MQTT, ESPectacle appears in Home Assistant by itself (MQTT discovery): a Lights light (on/off, brightness,
@@ -181,6 +192,18 @@ export async function renderSettings(box: HTMLElement, data: () => AppData) {
       delayMs: Number(u('delayMs').value) } }) });
     if (u('token').value) { u('token').value = ''; u('token').placeholder = '(unchanged)'; }
   };
+  const aist = q<HTMLElement>('[data-ai-status]');
+  q<HTMLButtonElement>('[data-save-ai]').onclick = async () => {
+    try {
+      await api('/api/settings', { method: 'PUT', body: JSON.stringify({ ai: { key: q<HTMLInputElement>('[data-ai="key"]').value.trim(), model: q<HTMLInputElement>('[data-ai="model"]').value.trim() } }) });
+      q<HTMLInputElement>('[data-ai="key"]').value = '';
+      aist.textContent = 'Saved.';
+    } catch (e) { aist.textContent = String((e as Error).message); }
+  };
+  box.querySelector<HTMLButtonElement>('[data-clear-ai]')?.addEventListener('click', async () => {
+    try { await api('/api/settings', { method: 'PUT', body: JSON.stringify({ ai: { key: '', clearKey: true, model: q<HTMLInputElement>('[data-ai="model"]').value.trim() } }) }); aist.textContent = 'Key removed.'; }
+    catch (e) { aist.textContent = String((e as Error).message); }
+  });
   q<HTMLButtonElement>('[data-save-music]').onclick = async () => {
     try { await saveMusic(); mst.textContent = 'Saved.'; await loadPlayers(); } catch (e) { mst.textContent = String((e as Error).message); }
   };

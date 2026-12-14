@@ -23,6 +23,7 @@ import { Actions } from './actions.js';
 import { HomeAssistant } from './homeassistant.js';
 import { Speakers } from './speakers.js';
 import { PropLooks } from './proplooks.js';
+import { AiShows } from './ai.js';
 import { Firmware, compareVersions } from './firmware.js';
 import { Builder } from './builder.js';
 import { request } from './controllers.js';
@@ -59,6 +60,7 @@ const streamer = new Streamer(() => storage.get().data, media, timeZone, control
 const speakers = new Speakers(settings);
 const scheduler = new Scheduler(() => storage.get().data, controllers, streamer, speakers);
 const propLooks = new PropLooks(dataDir, () => storage.get().data, controllers, () => timeZone());
+const aiShows = new AiShows(dataDir, settings);
 const actions = new Actions(storage, controllers, scheduler, streamer, settings, () => announce(), propLooks);
 const homeAssistant = new HomeAssistant(settings, actions, timeZone);
 
@@ -407,6 +409,16 @@ export function makeApp() {
   });
 
   // ---- settings (server only) and Home Assistant ----
+  // "Create with AI" (ai.ts): a show plan from Claude for a song, as tracks for the show editor.
+  app.get('/api/ai/status', (req, res) => { res.json({ configured: aiShows.configured, hasPlan: aiShows.hasPlan(String(req.query.show ?? '')) }); });
+  app.post('/api/ai/show', express.json({ limit: '4mb' }), async (req, res) => {
+    const b = req.body ?? {};
+    try {
+      res.json(await aiShows.create(storage.get().data, String(b.showId ?? ''), b.song, String(b.direction ?? ''), b.note ? String(b.note) : undefined));
+    } catch (e) {
+      res.status(400).json({ error: (e as Error).message });
+    }
+  });
   app.get('/api/settings', (_req, res) => { res.json({ ...settings.public_(), mqttStatus: homeAssistant.statusText }); });
   app.put('/api/settings', express.json(), async (req, res) => {
     try { await settings.put(req.body ?? {}); res.json({ ...settings.public_(), mqttStatus: homeAssistant.statusText }); }
@@ -545,6 +557,7 @@ async function main() {
   await streamer.init();
   scheduler.start();
   await propLooks.init();
+  await aiShows.init();
   propLooks.start();
   propLooks.onChange(() => actions.changed());
   homeAssistant.start();

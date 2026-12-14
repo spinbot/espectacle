@@ -1,7 +1,8 @@
 // The web show editor: timeline, music, transport and the clip / track / show inspector.
 // Shows are stored in the project exactly as the app saves them, so either can edit them.
 import { Timeline, clock, LANE_H, RULER_H, WAVE_H, type Selection } from './timeline.js';
-import { MusicPlayer, analyse } from './audio.js';
+import { MusicPlayer, analyse, ENVELOPE_RATE, type Analysis } from './audio.js';
+import { songMap } from '../../shared/songmap.js';
 import type { ZoneFrame } from './fx.js';
 import { compileShow, activeSegments, newTrack, normaliseShow, uuid, type Show, type ShowClip, type ShowTrack, type Segment } from '../../shared/show.js';
 import { showDirArrow } from './dirpicker.js';
@@ -23,6 +24,10 @@ const OTHER_ZONE = 31;
 const $ = <T extends HTMLElement>(sel: string, root: ParentNode = document) => root.querySelector(sel) as T;
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
 
+/** Create with AI: per show, the panel's state while the page is open. */
+const aiOpen = new Set<string>();
+const aiState = new Map<string, { direction: string; note: string; result: null | { notes: string; warnings: string[]; model: string }; undo: ShowTrack[] | null; busy: boolean; error: string }>();
+
 export class ShowEditor {
   private timeline: Timeline;
   private music = new MusicPlayer();
@@ -32,6 +37,7 @@ export class ShowEditor {
   /** Sending the preview to the real lights (the page draws the frames, see main.ts). */
   projecting = false;
   private analysedBpm: { bpm: number | null; offset: number } | null = null;
+  private analysis: Analysis | null = null;     // the music's loudness and tempo (for Create with AI)
 
   constructor(private host: EditorHost, private showId: string, private pane: HTMLElement, private side: HTMLElement) {
     pane.hidden = false;
@@ -198,6 +204,7 @@ export class ShowEditor {
     this.loadedAudio = file;
     this.timeline.envelope = undefined;
     this.music.buffer = undefined;
+    this.analysis = null;
     this.timeline.draw();
     if (!file) return;
     try {
@@ -205,6 +212,7 @@ export class ShowEditor {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const buf = await this.music.load(await res.arrayBuffer());
       const a = analyse(buf);
+      this.analysis = a;
       this.timeline.envelope = a.envelope;
       this.analysedBpm = { bpm: a.bpm, offset: a.beatOffset };
       const s = this.show;
@@ -273,7 +281,8 @@ export class ShowEditor {
     this.side.innerHTML = `
       <div class="show-head"><button id="i-back" class="secondary">← All shows</button></div>
       <div id="i-body"></div>
-      <details id="i-show" ${clip || track ? '' : 'open'}><summary>Show settings</summary><div id="i-settings"></div></details>`;
+      <details id="i-show" ${clip || track ? '' : 'open'}><summary>Show settings</summary><div id="i-settings"></div></details>
+      <details id="i-ai" ${aiOpen.has(this.showId) ? 'open' : ''}><summary>Create with AI</summary><div id="i-ai-body"></div></details>`;
     $('#i-back', this.side).onclick = () => this.host.closed();
     const body = $('#i-body', this.side);
     if (clip && track) this.clipInspector(body, track, clip);
@@ -281,6 +290,80 @@ export class ShowEditor {
     else body.innerHTML = `<p class="hint">Click an empty spot on a track to add a clip. Drag a clip to move it (up or down to another track), drag its right edge to change its length, Delete removes it. Click the ruler to move the playhead; space plays. Scroll sideways with the trackpad (or shift + wheel) and pinch or ctrl + wheel to zoom.</p>
       <p class="hint">Tracks lower in the list win where they overlap.</p>`;
     this.settingsInspector($('#i-settings', this.side));
+    const ai = $<HTMLDetailsElement>('#i-ai', this.side);
+    ai.ontoggle = () => { if (ai.open) { aiOpen.add(this.showId); void this.aiInspector($('#i-ai-body', this.side)); } else aiOpen.delete(this.showId); };
+    if (ai.open) void this.aiInspector($('#i-ai-body', this.side));
+  }
+
+  // ---------- Create with AI ----------
+
+  /** Claude lights the show to its music (server: ai.ts), replacing its tracks; Undo puts them back. */
+  private async aiInspector(box: HTMLElement) {
+    const id = this.showId;
+    const st = aiState.get(id) ?? { direction: '', note: '', result: null as null | { notes: string; warnings: string[]; model: string }, undo: null as ShowTrack[] | null, busy: false, error: '' };
+    aiState.set(id, st);
+    let status: { configured: boolean; hasPlan: boolean } = { configured: false, hasPlan: false };
+    try { status = await (await fetch(`/api/ai/status?show=${encodeURIComponent(id)}`, { credentials: 'same-origin' })).json(); }
+    catch { box.innerHTML = '<p class="hint">Create with AI needs the ESPectacle server.</p>'; return; }
+    const hasMusic = !!this.show.audioFile;
+    box.innerHTML = !status.configured
+      ? '<p class="hint">Add an Anthropic API key in <b>Settings → AI</b> first.</p>'
+      : !hasMusic ? '<p class="hint">Choose the music first (Show settings → Choose music): Claude lights the show to it.</p>'
+      : `<p class="hint">Claude listens to the music's shape (tempo, sections, loud and quiet parts, big hits), looks at your
+           props and plans the show. It replaces this show's tracks; Undo brings them back.</p>
+         <label class="field">Direction (optional) <textarea id="ai-dir" rows="3" placeholder="e.g. warm and gentle, big finish; candy cane colours; keep the mega tree on Spiral">${esc(st.direction)}</textarea></label>
+         <div class="row"><button id="ai-go" ${st.busy || !this.analysis ? 'disabled' : ''}>${st.busy ? 'Claude is planning…' : 'Create show'}</button>
+           ${st.undo ? '<button id="ai-undo" class="secondary">Undo</button>' : ''}</div>
+         ${!this.analysis ? '<p class="hint">Loading the music…</p>' : ''}
+         ${st.busy ? '<p class="hint">This usually takes under a minute.</p>' : ''}
+         ${st.error ? `<p class="hint warn">${esc(st.error)}</p>` : ''}
+         ${st.result ? `<p class="hint"><b>Claude:</b> ${esc(st.result.notes || 'Done.')}</p>
+           ${st.result.warnings.length ? `<p class="hint">Skipped: ${esc(st.result.warnings.slice(0, 5).join('; '))}</p>` : ''}` : ''}
+         ${status.hasPlan ? `<label class="field">Change it <textarea id="ai-note" rows="2" placeholder="e.g. less flashing in the verses; more red in the last chorus">${esc(st.note)}</textarea></label>
+           <div class="row"><button id="ai-change" ${st.busy || !this.analysis ? 'disabled' : ''}>Change the show</button></div>` : ''}`;
+    const dir = box.querySelector<HTMLTextAreaElement>('#ai-dir');
+    if (dir) dir.oninput = () => { st.direction = dir.value; };
+    const note = box.querySelector<HTMLTextAreaElement>('#ai-note');
+    if (note) note.oninput = () => { st.note = note.value; };
+    const run = async (withNote: boolean) => {
+      const a = this.analysis;
+      if (!a) return;
+      const s = this.show;
+      if (!withNote && s.tracks.some(t => t.clips.length) && !st.undo && !confirm('Replace this show\'s tracks with Claude\'s? (Undo brings them back.)')) return;
+      const bpm = s.bpm ?? a.bpm, offset = s.bpm ? s.beatOffset : a.beatOffset;
+      const song = songMap(a.envelope, ENVELOPE_RATE, a.duration, bpm, offset);
+      st.busy = true; st.error = '';
+      void this.aiInspector(box);
+      try {
+        const r = await fetch('/api/ai/show', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ showId: id, song, direction: st.direction, note: withNote ? st.note : undefined }) });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
+        const cur = this.show;
+        if (!st.undo) st.undo = structuredClone(cur.tracks);
+        cur.tracks = j.tracks;
+        if (cur.bpm == null && song.bpm) { cur.bpm = song.bpm; cur.beatOffset = song.beatOffset; }
+        st.result = { notes: j.notes ?? '', warnings: j.warnings ?? [], model: j.model ?? '' };
+        if (withNote) st.note = '';
+        this.changed();
+        this.timeline.draw();
+      } catch (e) {
+        st.error = (e as Error).message;
+      } finally {
+        st.busy = false;
+        if (this.exists) this.renderInspector(this.timeline.selection);
+      }
+    };
+    box.querySelector<HTMLButtonElement>('#ai-go')?.addEventListener('click', () => { void run(false); });
+    box.querySelector<HTMLButtonElement>('#ai-change')?.addEventListener('click', () => { void run(true); });
+    box.querySelector<HTMLButtonElement>('#ai-undo')?.addEventListener('click', () => {
+      if (!st.undo) return;
+      this.show.tracks = st.undo;
+      st.undo = null; st.result = null;
+      this.changed();
+      this.timeline.draw();
+      this.renderInspector(null);
+    });
   }
 
   private clipInspector(box: HTMLElement, track: ShowTrack, c: ShowClip) {

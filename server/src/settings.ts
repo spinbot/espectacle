@@ -16,6 +16,8 @@ export interface ServerSettings {
    * than this speaker says it is. key signs the music links (never sent to the website).
    */
   music: { enabled: boolean; haUrl: string; token: string; entity: string; volume: number; delayMs: number; key: string };
+  /** "Create with AI" (ai.ts): the Anthropic API key (never sent to the website) and the model (empty: pick one). */
+  ai: { key: string; model: string };
 }
 
 export const defaultSettings = (): ServerSettings => ({
@@ -24,6 +26,7 @@ export const defaultSettings = (): ServerSettings => ({
   messages: { plants: [], seconds: 30, color: 0xffffff, scale: 128 },
   build: { wifiSsid: '', wifiPassword: '', serverUrl: '' },
   music: { enabled: false, haUrl: '', token: '', entity: '', volume: -1, delayMs: 0, key: '' },
+  ai: { key: '', model: '' },
 });
 
 export class Settings {
@@ -44,8 +47,10 @@ export class Settings {
   get(): ServerSettings { return this.value; }
 
   /** The settings without the MQTT password (for the website). */
-  public_(): ServerSettings & { mqtt: { passwordSet: boolean }; build: { wifiPasswordSet: boolean }; music: { tokenSet: boolean } } {
-    const v = structuredClone(this.value) as ServerSettings & { mqtt: { passwordSet: boolean }; build: { wifiPasswordSet: boolean }; music: { tokenSet: boolean } };
+  public_(): ServerSettings & { mqtt: { passwordSet: boolean }; build: { wifiPasswordSet: boolean }; music: { tokenSet: boolean }; ai: { keySet: boolean } } {
+    const v = structuredClone(this.value) as ServerSettings & { mqtt: { passwordSet: boolean }; build: { wifiPasswordSet: boolean }; music: { tokenSet: boolean }; ai: { keySet: boolean } };
+    v.ai.keySet = !!this.value.ai.key;
+    v.ai.key = '';
     v.music.tokenSet = !!this.value.music.token;
     v.music.token = '';
     v.music.key = '';
@@ -61,6 +66,8 @@ export class Settings {
     const next = merge(structuredClone(this.value), update);
     if (update.mqtt && !update.mqtt.password) next.mqtt.password = this.value.mqtt.password;
     if (update.music && !update.music.token) next.music.token = this.value.music.token;
+    if (update.ai && !update.ai.key && !(update.ai as { clearKey?: boolean }).clearKey) next.ai.key = this.value.ai.key;
+    delete (next.ai as { clearKey?: boolean }).clearKey;
     if (update.music) next.music.key = this.value.music.key || next.music.key;
     if (update.build && !update.build.wifiPassword && update.build.wifiSsid === this.value.build.wifiSsid) next.build.wifiPassword = this.value.build.wifiPassword;
     this.value = next;
