@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.16.11
 
 - Create with AI (show editor): Claude lights a show to its music, from the song's tempo, sections and hits and your props, with your direction; change it by asking, or undo. Needs an Anthropic API key in Settings → AI.
 - LED scanning: a Colour scan option (iPhone and Android) lights a red, a green and a blue LED at a time, about 3x faster. Needs the updated controller firmware.
