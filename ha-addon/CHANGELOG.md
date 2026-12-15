@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.16.13
 
 - Music on speakers: the song is always stopped when a schedule ends (it could keep playing if the speaker was slow to report it had started), and songs play once even if the speaker was left on repeat. Stopping also turns repeat off and clears the speaker's queue, so it can't start the song again.
 - Props (website): Restore 3D from a backup… on a prop's card puts back just that prop's scan or shape from a backup file (optionally its place in the yard too), leaving the rest of the project as it is.
