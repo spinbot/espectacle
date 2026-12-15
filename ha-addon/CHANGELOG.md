@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.16.14
 
 - Show editor (website): On the lights now lets go of the lights when you leave the Shows tab or leave the editor paused for 2 minutes. Before, it could keep the controllers showing its frame, so scheduled shows didn't appear on them. The Devices tab shows when a controller is taken over by streamed frames.
 
