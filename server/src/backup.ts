@@ -24,9 +24,9 @@ export function backupName(d = new Date()) {
 
 /**
  * Unpacks an uploaded backup into a new folder inside `dataDir` (only the known parts; no paths
- * outside it) and returns that folder. The caller applies it and removes the folder.
+ * outside it; `parts` picks fewer) and returns that folder. The caller applies it and removes the folder.
  */
-export async function unpackBackup(dataDir: string, input: Readable): Promise<string> {
+export async function unpackBackup(dataDir: string, input: Readable, parts = BACKUP_PARTS): Promise<string> {
   const dir = path.join(dataDir, `.restore-${Date.now()}`);
   await fs.mkdir(dir, { recursive: true });
   try {
@@ -34,7 +34,7 @@ export async function unpackBackup(dataDir: string, input: Readable): Promise<st
       cwd: dir, strict: true,
       filter: p => {
         const top = p.replace(/^\.\//, '').split('/')[0];
-        return BACKUP_PARTS.includes(top) && !p.split('/').includes('..');
+        return parts.includes(top) && !p.split('/').includes('..');
       },
     }));
     if (!existsSync(path.join(dir, 'project.json'))) throw Object.assign(new Error('that isn\'t an ESPectacle backup (there is no project in it)'), { ours: true });

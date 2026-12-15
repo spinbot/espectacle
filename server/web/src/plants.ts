@@ -16,6 +16,9 @@ export interface PlantsHost {
   editLEDs(p: Plant, box: HTMLElement, ended: () => void): void;
 }
 
+/** A prop as it is in a backup file (POST /api/backup/props). */
+interface BackupProp { id: string; name: string; x: number; y: number; z: number; rotation: number; map: Plant['map']; shape: Plant['shape'] }
+
 const fmtFront = (v: number) => (v === 0 ? 'straight ahead' : `${Math.abs(v)}° ${v > 0 ? 'right' : 'left'}`);
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
 const open = new Set<string>();
@@ -102,7 +105,10 @@ function plantCard(p: Plant, index: number, host: PlantsHost, rerender: () => vo
     <div data-wiring></div>
     <div data-ledit-wrap></div>
     <div data-ownlook></div>
-    <div class="row actions"><button data-clone>Clone</button><button data-delete class="danger">Delete</button></div>`;
+    <div data-from-backup></div>
+    <div class="row actions"><button data-clone>Clone</button>
+      <label class="button-like" title="Put back this prop's scan or shape from a backup file, leaving everything else as it is">Restore 3D from a backup…<input type="file" accept=".gz,.tgz,application/gzip" data-backup3d hidden></label>
+      <button data-delete class="danger">Delete</button></div>`;
   let renderWiringStatus = () => {};
   const refresh = () => {
     host.changed();
@@ -269,6 +275,56 @@ function plantCard(p: Plant, index: number, host: PlantsHost, rerender: () => vo
   };
   renderLedit();
   ownLookEditor(el.querySelector<HTMLElement>('[data-ownlook]')!, p);
+
+  // ---- one prop's 3D from a backup ----
+  const fromBackup = el.querySelector<HTMLElement>('[data-from-backup]')!;
+  el.querySelector<HTMLInputElement>('[data-backup3d]')!.onchange = async e => {
+    const input = e.target as HTMLInputElement, file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+    fromBackup.innerHTML = '<p class="hint">Reading the backup…</p>';
+    let props: BackupProp[], updated: string | null;
+    try {
+      const r = await fetch('/api/backup/props', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/gzip' }, body: file });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
+      props = (j.props as BackupProp[]).filter(x => x.map?.leds?.length);
+      updated = j.updated ?? null;
+    } catch (err) {
+      fromBackup.innerHTML = `<p class="hint warn">Couldn't read it: ${esc((err as Error).message)}</p>`;
+      return;
+    }
+    if (!props.length) { fromBackup.innerHTML = '<p class="hint warn">No prop in that backup has a scan or shape.</p>'; return; }
+    const best = props.find(x => x.id === p.id) ?? props.find(x => x.name.trim().toLowerCase() === p.name.trim().toLowerCase()) ?? props[0];
+    const when = (x: BackupProp) => new Date((x.map!.date + 978307200) * 1000).toLocaleDateString();
+    const kind = (x: BackupProp) => x.shape ? SHAPE_NAMES[x.shape.kind] : x.map!.portable ? 'copied shape' : 'scan';
+    fromBackup.innerHTML = `<h3>Restore 3D from a backup</h3>
+      <p class="hint">From ${esc(file.name)}${updated ? ` (saved ${esc(new Date(updated).toLocaleString())})` : ''}. Only this prop's LED positions change; its wiring and everything else stay as they are.</p>
+      <label class="field">Take the 3D of <select data-bp>${props.map(x => `<option value="${esc(x.id)}" ${x === best ? 'selected' : ''}>${esc(x.name)} · ${kind(x)} · ${x.map!.leds.length} LEDs · ${when(x)}</option>`).join('')}</select></label>
+      <label class="check"><input type="checkbox" data-bp-pos> Also its place in the yard (X, Y, Z and turn)</label>
+      <p class="hint" data-bp-note></p>
+      <div class="row"><button data-bp-go>Restore</button><button data-bp-cancel>Cancel</button></div>`;
+    const sel = fromBackup.querySelector<HTMLSelectElement>('[data-bp]')!;
+    const note = () => {
+      const x = props.find(y => y.id === sel.value)!, n = ledCountOf(d, p), m = x.map!.leds.length;
+      fromBackup.querySelector('[data-bp-note]')!.innerHTML = n && n !== m
+        ? `<span class="warn">This prop is wired to ${n} LEDs and that ${kind(x)} has ${m}.</span> You can fix it afterwards under Wiring.` : '';
+    };
+    sel.onchange = note;
+    note();
+    fromBackup.querySelector<HTMLButtonElement>('[data-bp-cancel]')!.onclick = () => { fromBackup.innerHTML = ''; };
+    fromBackup.querySelector<HTMLButtonElement>('[data-bp-go]')!.onclick = () => {
+      const x = props.find(y => y.id === sel.value)!;
+      if (!confirm(`Replace ${p.name}'s LED positions with the ${kind(x)} of ${x.name} from the backup?`)) return;
+      p.map = JSON.parse(JSON.stringify(x.map));
+      p.shape = x.shape ? JSON.parse(JSON.stringify(x.shape)) : null;
+      if (fromBackup.querySelector<HTMLInputElement>('[data-bp-pos]')!.checked) {
+        p.x = x.x; p.y = x.y; p.z = x.z; p.rotation = x.rotation;
+      }
+      host.changed();
+      rerender();
+    };
+  };
 
   el.querySelector<HTMLButtonElement>('[data-clone]')!.onclick = () => {
     const copy: Plant = JSON.parse(JSON.stringify(p));

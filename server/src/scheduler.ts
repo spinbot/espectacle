@@ -515,8 +515,10 @@ export class Scheduler {
     let song: { zero: number; url: string; asked: number } | null = null;
     if (this.speakers?.enabled && show.audioFile) {
       try {
-        song = await this.speakers.play(show.audioFile);
+        // (Counts as playing from the moment it's asked for: a speaker slow to say so can still start the song,
+        // and it must be stopped when the schedule ends.)
         this.musicOn = true;
+        song = await this.speakers.play(show.audioFile);
         this.speakerStartMs = Math.max(0, song.zero - song.asked);
         cur.t0 = song.zero + show.latencyMs + this.speakers.delayMs;
       } catch (e) {
