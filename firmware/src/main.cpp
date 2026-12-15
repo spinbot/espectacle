@@ -195,6 +195,7 @@ static void handleInfo() {
   d["zoneText"] = true;                // ... fixed ones, and Marquee / Countdown on them
   d["scenes"] = true;                  // POST /api/show/play {"scene": true} loops (the normal look as a scene)
   d["showQueue"] = true;               // POST /api/show/play with a later start while it plays: carries on until then
+  d["curves"] = true;                  // show segments of 32 integers with brightness curves ("cv" in the upload)
   d["scanColor"] = true;               // POST /api/solo?m=...: several LEDs at once in colours (colour scans)
   d["zonesId"] = zoneLooksId;
   d["offLeds"] = true;
@@ -436,6 +437,7 @@ static void handleTime() {
 // body: {"s":[zone,t0,t1,p0,fx,pal,bri,scl,rate,c1,c2, mode,cx,cy,cz,half,ymin,height,radius, ...]}
 // then optionally hasDir,dx,dy,dz (direction of travel, 4096 == 1)
 // - nineteen or twenty-three integers per segment (mode and the group frame: see Frame in effects.h),
+// twenty-nine with text, box and target, thirty-two with curve, curve mode and span (see ShowSeg),
 // sorted by zone then time. Uploading stops any playing show.
 static void handleShowUpload() {
   JsonDocument d;
@@ -453,10 +455,18 @@ static void handleShowUpload() {
     for (JsonVariant t : d["t"].as<JsonArray>()) {
       if (!showAddText(t.as<const char *>() ? t.as<const char *>() : "")) { showClear(); return sendErr(507, "show texts too big"); }
     }
+    // Brightness curves ("cv": [[point, ...], ...]); segments of 32 integers refer to them by number.
+    for (JsonVariant c : d["cv"].as<JsonArray>()) {
+      JsonArray pa = c.as<JsonArray>();
+      uint32_t pts[SHOW_CURVE_POINTS];
+      uint8_t n = 0;
+      for (JsonVariant v : pa) { if (n < SHOW_CURVE_POINTS) pts[n++] = v.as<uint32_t>(); }
+      if (!showAddCurve(pts, n)) { showClear(); return sendErr(400, "bad or too many brightness curves"); }
+    }
   }
   JsonArray a = d["s"].as<JsonArray>();
   int perArg = server.arg("per").toInt();
-  int per = perArg == 29 ? 29 : perArg == 23 ? 23 : 19;
+  int per = perArg == 32 ? 32 : perArg == 29 ? 29 : perArg == 23 ? 23 : 19;
   if (a.isNull() || a.size() % per) return sendErr(400, "bad segment array");
   int idx = offset;
   for (size_t k = 0; k + per - 1 < a.size(); k += per, idx++) {
@@ -479,9 +489,12 @@ static void handleShowUpload() {
     s.dx = per >= 23 ? constrain(a[k + 20].as<int>(), -4096, 4096) : 0;
     s.dy = per >= 23 ? constrain(a[k + 21].as<int>(), -4096, 4096) : 0;
     s.dz = per >= 23 ? constrain(a[k + 22].as<int>(), -4096, 4096) : 0;
-    s.text = per == 29 ? (uint8_t)constrain(a[k + 23].as<int>(), 0, SHOW_TEXTS) : 0;
-    for (int i = 0; i < 4; i++) s.box[i] = per == 29 ? clamp16i(a[k + 24 + i]) : (i % 2 ? 0 : 1);
-    s.target = per == 29 ? a[k + 28].as<uint32_t>() : 0;
+    s.text = per >= 29 ? (uint8_t)constrain(a[k + 23].as<int>(), 0, SHOW_TEXTS) : 0;
+    for (int i = 0; i < 4; i++) s.box[i] = per >= 29 ? clamp16i(a[k + 24 + i]) : (i % 2 ? 0 : 1);
+    s.target = per >= 29 ? a[k + 28].as<uint32_t>() : 0;
+    s.curve = per == 32 ? (uint8_t)constrain(a[k + 29].as<int>(), 0, SHOW_CURVES) : 0;
+    s.curveMode = per == 32 ? (uint8_t)constrain(a[k + 30].as<int>(), 0, 2) : 0;
+    s.curveSpan = per == 32 ? a[k + 31].as<uint32_t>() : 0;
     if (!showAdd(idx, s)) { showClear(); return sendErr(400, "bad or out-of-order segment"); }
   }
   if (server.arg("final").toInt() && !showCommit()) return sendErr(400, "incomplete show upload");

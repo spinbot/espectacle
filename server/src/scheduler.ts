@@ -48,8 +48,11 @@ function segmentInts(s: Segment, withDir: boolean): number[] {
   return withDir ? base.concat(s.dir ? [1, ...s.dir] : [0, 0, 0, 0]) : base;
 }
 
-/** A show as one kind of controller takes it: its segments as integers (19, 23 or 29 each), and its texts. */
-interface ShowUpload { id: number; ints: number[][]; per: number; texts?: string[] }
+/** A show as one kind of controller takes it: its segments as integers (19, 23, 29 or 32 each), its texts and curves. */
+interface ShowUpload { id: number; ints: number[][]; per: number; texts?: string[]; curves?: number[][] }
+
+/** A curve's points as the firmware takes them: (position 0–65535 << 8) | level 0–255. */
+const packCurve = (points: [number, number][]) => points.map(([u, l]) => Math.round(u * 65535) * 256 + Math.round(l * 255));
 
 export class Scheduler {
   private showTimer?: NodeJS.Timeout;
@@ -57,7 +60,7 @@ export class Scheduler {
   private activeId: string | null = null;
   // `plain` for every controller; `text` (29-integer segments with the texts) for those that draw text
   // effects themselves (firmware 1.15+), when the show has any.
-  private current: { show: Show; plain: ShowUpload; text: ShowUpload | null; t0: number; endsAt: number; scene?: boolean } | null = null;
+  private current: { show: Show; plain: ShowUpload; text: ShowUpload | null; curve?: ShowUpload | null; t0: number; endsAt: number; scene?: boolean } | null = null;
   /** The normal look's scene playing now (outside schedules and shows): its id and upload. */
   private normal: { id: string; upload: number } | null = null;
   private pausedId: string | null = null;      // "stop for now": this window stays off until it ends
@@ -489,13 +492,28 @@ export class Scheduler {
     const ints = segs.map(x => segmentInts(x, withDir));
     const id = fnv(ints.flat());
     // Text effects drawn on the controllers: each segment also carries its text, picture box and target.
-    let text: ShowUpload | null = null;
+    let text: ShowUpload | null = null, ints29: number[][] | null = null, chars: number[] = [], texts: string[] | undefined;
     if (segs.some(x => x.fx === 200 || x.fx === 202)) {
       const t = segmentTexts(segs, layout, Date.now(), this.streamer?.zone() ?? 'UTC');
-      const ints29 = segs.map((x, i) => segmentInts(x, true).concat(
+      ints29 = segs.map((x, i) => segmentInts(x, true).concat(
         t.seg[i] ? [t.seg[i]!.text, ...(t.seg[i]!.box ?? [1, 0, 1, 0]), t.seg[i]!.target] : [0, 1, 0, 1, 0, 0]));
-      const chars = t.texts.flatMap(s => [...s].map(ch => ch.charCodeAt(0)).concat(0));
-      text = { id: fnv(ints29.flat().concat(chars)), ints: ints29, per: 29, texts: t.texts };
+      chars = t.texts.flatMap(s => [...s].map(ch => ch.charCodeAt(0)).concat(0));
+      texts = t.texts;
+      text = { id: fnv(ints29.flat().concat(chars)), ints: ints29, per: 29, texts };
+    }
+    // Brightness curves, for controllers that play them ("curves"): 32-integer segments and the curves.
+    let curve: ShowUpload | null = null;
+    if (segs.some(x => x.curve)) {
+      const table: string[] = [], curves: number[][] = [];
+      const ints32 = segs.map((x, i) => {
+        const base = ints29 ? ints29[i] : segmentInts(x, true).concat([0, 1, 0, 1, 0, 0]);
+        if (!x.curve) return base.concat([0, 0, 0]);
+        const key = JSON.stringify(x.curve.points);
+        let k = table.indexOf(key);
+        if (k < 0 && table.length < 32) { k = table.push(key) - 1; curves.push(packCurve(x.curve.points)); }
+        return base.concat(k < 0 ? [0, 0, 0] : [k + 1, x.curve.mode, x.curve.span]);
+      });
+      curve = { id: fnv(ints32.flat().concat(chars, curves.flat(), [32])), ints: ints32, per: 32, texts, curves };
     }
     const needs = segs.some(x => x.fx >= 200) ? [1, 8] : segs.some(x => x.fx >= 19) ? [1, 7] : withDir || segs.some(x => x.fx >= 15) ? [1, 6] : [1, 3];
 
@@ -505,7 +523,12 @@ export class Scheduler {
     this.message = old.length ? `${old.map(c => c.name).join(', ')} need${old.length === 1 ? 's' : ''} firmware ${needs.join('.')} or later for "${show.name}".` : null;
     const ready = online.filter(c => !old.includes(c));
 
-    const cur = { show, plain: { id, ints, per: withDir ? 23 : 19 }, text, t0: 0, endsAt: 0, scene: opts.scene };
+    const cur = { show, plain: { id, ints, per: withDir ? 23 : 19 }, text, curve, t0: 0, endsAt: 0, scene: opts.scene };
+    const flat = curve ? ready.filter(c => !this.controllers.status.get(c.id)?.curves) : [];
+    if (flat.length) {
+      const m = `${flat.map(c => c.name).join(', ')} play${flat.length === 1 ? 's' : ''} "${show.name}" without its brightness curves until updated.`;
+      this.message = this.message ? `${this.message} ${m}` : m;
+    }
     await Promise.allSettled(ready.map(async c => {
       await this.sendGeometry(c.id, c.host, layout);
       await this.load(c.id, c.host, this.uploadFor(c.id, cur));
@@ -565,8 +588,9 @@ export class Scheduler {
     try { await this.next(s); } catch (e) { console.error('scheduler:', e); } finally { this.busy = false; }
   }
 
-  /** The version of the show a controller takes: with the texts when it draws text effects itself. */
-  private uploadFor(cid: string, cur: { plain: ShowUpload; text: ShowUpload | null }): ShowUpload {
+  /** The version of the show a controller takes: with its curves, or the texts when it draws text effects itself. */
+  private uploadFor(cid: string, cur: { plain: ShowUpload; text: ShowUpload | null; curve?: ShowUpload | null }): ShowUpload {
+    if (cur.curve && this.controllers.status.get(cid)?.curves) return cur.curve;     // (draws text too)
     return cur.text && this.controllers.drawsText(cid) ? cur.text : cur.plain;
   }
 
@@ -580,6 +604,7 @@ export class Scheduler {
       if (cur.per !== 19) q.set('per', String(cur.per));
       const body: Record<string, unknown> = { s: cur.ints.slice(offset, end).flat() };
       if (offset === 0 && cur.texts) body.t = cur.texts;
+      if (offset === 0 && cur.curves) body.cv = cur.curves;
       await request(host, 'POST', `/api/show?${q}`, body, 8000);
     }
   }

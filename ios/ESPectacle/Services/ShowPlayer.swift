@@ -184,8 +184,11 @@ final class ShowPlayer: ObservableObject {
         let ints = segments.map { $0.ints(withDirection: withDir) }
         // Controllers with firmware 1.15+ draw text clips themselves: they get the text version.
         let textUp = ShowCompiler.textUpload(segments, geo: store.controllerGeometry()?.geo)
+        // Controllers that play brightness curves get the curve version (they draw text too).
+        let curveUp = ShowCompiler.curveUpload(segments, text: textUp)
         var ids: [String: UInt32] = [:]
         for c in controllers {
+            if let curveUp, store.online[c.id]?.supportsCurves == true { ids[c.id] = curveUp.id; continue }
             ids[c.id] = textUp != nil && store.online[c.id]?.supportsText == true ? textUp!.id : id
         }
 
@@ -193,13 +196,15 @@ final class ShowPlayer: ObservableObject {
         await withTaskGroup(of: String?.self) { group in
             for c in controllers {
                 let cid = ids[c.id] ?? id
-                let useText = textUp != nil && cid == textUp!.id
-                let rows = useText ? textUp!.ints : ints
-                let texts = useText ? textUp!.texts : nil
+                let useCurve = curveUp != nil && cid == curveUp!.id
+                let useText = !useCurve && textUp != nil && cid == textUp!.id
+                let rows = useCurve ? curveUp!.ints : useText ? textUp!.ints : ints
+                let texts = useCurve ? curveUp!.texts : useText ? textUp!.texts : nil
+                let curves = useCurve ? curveUp!.curves : nil
                 let loaded = store.online[c.id]?.showId == cid
                 group.addTask {
                     if loaded { return nil }
-                    do { try await DeviceClient(host: c.host).uploadShow(rows, id: cid, texts: texts); return nil }
+                    do { try await DeviceClient(host: c.host).uploadShow(rows, id: cid, texts: texts, curves: curves); return nil }
                     catch { return "\(c.name): \(error.localizedDescription)" }
                 }
             }

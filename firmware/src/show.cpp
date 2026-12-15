@@ -18,6 +18,34 @@ static bool     blackout = false;
 static char    *texts[SHOW_TEXTS];       // a show's texts (text effects), each its own allocation
 static uint8_t  nTexts = 0;
 static const char EMPTY[] = "";
+static uint32_t curvePts[SHOW_CURVES][SHOW_CURVE_POINTS];   // a show's brightness curves
+static uint8_t  curveLen[SHOW_CURVES];
+static uint8_t  nCurves = 0;
+
+bool showAddCurve(const uint32_t *points, uint8_t n) {
+  if (nCurves >= SHOW_CURVES || n == 0 || n > SHOW_CURVE_POINTS) return false;
+  for (uint8_t i = 0; i < n; i++) curvePts[nCurves][i] = points[i] & 0xFFFFFF;
+  curveLen[nCurves++] = n;
+  return true;
+}
+uint8_t showCurveCount() { return nCurves; }
+
+uint8_t showCurveLevel(const uint32_t *pts, uint8_t n, uint16_t u) {
+  if (!n) return 255;
+  uint16_t u0 = pts[0] >> 8;
+  if (u <= u0) return pts[0] & 0xFF;
+  for (uint8_t i = 0; i + 1 < n; i++) {
+    uint16_t a = pts[i] >> 8, b = pts[i + 1] >> 8;
+    if (u > b) continue;
+    int l0 = pts[i] & 0xFF, l1 = pts[i + 1] & 0xFF;
+    if (b <= a) return l1;
+    float f = (float)(u - a) / (float)(b - a);
+    f = f * f * (3.0f - 2.0f * f);
+    int v = l0 + (int)((l1 - l0) * f + (l1 >= l0 ? 0.5f : -0.5f));
+    return (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v);
+  }
+  return pts[n - 1] & 0xFF;
+}
 
 static void clearTexts() {
   for (uint8_t i = 0; i < nTexts; i++) free(texts[i]);
@@ -40,6 +68,7 @@ uint8_t showTextCount() { return nTexts; }
 
 void showClear() {
   clearTexts();
+  nCurves = 0;
   free(segs);
   segs = nullptr;
   count = received = 0;
@@ -74,7 +103,7 @@ bool showBegin(uint32_t newId, uint16_t n) {
 bool showAdd(uint16_t idx, const ShowSeg &s) {
   if (!segs || idx >= count || idx != received) return false;   // chunks must arrive in order
   if (s.zone >= MAX_ZONES || s.t1 <= s.t0 || s.p0 > s.t0) return false;
-  if (s.text > nTexts) return false;
+  if (s.text > nTexts || s.curve > nCurves) return false;
   if (idx > 0) {
     const ShowSeg &p = segs[idx - 1];
     // Sorted by zone, then time, without overlaps inside a zone.
@@ -147,7 +176,17 @@ bool showFrame(uint64_t upMs, FxCtx *ctx) {
     while (k < zoneEnd[z] && (int64_t)segs[k].t1 <= t) k++;
     if (k >= zoneEnd[z] || (int64_t)segs[k].t0 > t) continue;   // gap
     const ShowSeg &s = segs[k];
-    FxParams p = {s.fx, s.pal, s.bri, s.scl, s.rate, s.c1, s.c2, s.dx, s.dy, s.dz, s.hasDir, nullptr};
+    int64_t clipMs = (scene ? elapsed : t) - s.p0;
+    uint8_t bri = s.bri;
+    if (s.curve && s.curveSpan) {
+      // Where the clip is along its curve: once over the clip, or every cycle.
+      int64_t span = s.curveSpan, at = clipMs < 0 ? 0 : clipMs;
+      if (s.curveMode == 2) at %= span;
+      else if (at > span) at = span;
+      uint16_t u = (uint16_t)(at * 65535 / span);
+      bri = (uint8_t)(((uint16_t)s.bri * showCurveLevel(curvePts[s.curve - 1], curveLen[s.curve - 1], u) + 127) / 255);
+    }
+    FxParams p = {s.fx, s.pal, bri, s.scl, s.rate, s.c1, s.c2, s.dx, s.dy, s.dz, s.hasDir, nullptr};
     FxText tx;
     if (s.text && fxIsText(s.fx)) {
       tx.text = s.text <= nTexts ? texts[s.text - 1] : EMPTY;
@@ -157,7 +196,7 @@ bool showFrame(uint64_t upMs, FxCtx *ctx) {
       p.tx = &tx;
     }
     // Each clip starts its animation from phase 0; a scene's keep running smoothly through its loop.
-    fxPrepare(ctx[z], p, (uint64_t)((scene ? elapsed : t) - s.p0));
+    fxPrepare(ctx[z], p, (uint64_t)clipMs);
     ctx[z].frameMode = s.frameMode;
     ctx[z].group = s.group;
   }

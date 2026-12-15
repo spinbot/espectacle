@@ -52,6 +52,12 @@ struct ClipInspectorView: View {
                     ColorPicker("Colour 2", selection: colour(\.c2), supportsOpacity: false)
                 }
                 slider("Brightness", value: $clip.bri)
+                if let cv = clip.curve {
+                    LabeledContent("Brightness curve", value: "\(cv.name), \(cv.everyCycle ? "every cycle" : "over the clip")")
+                    Button("Remove curve (steady)", role: .destructive) { clip.curve = nil }
+                } else {
+                    LabeledContent("Brightness curve", value: "Steady")
+                }
                 if let label = effect.scaleLabel {
                     slider(label, value: $clip.scl)
                 }

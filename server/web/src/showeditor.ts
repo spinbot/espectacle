@@ -4,9 +4,10 @@ import { Timeline, clock, LANE_H, RULER_H, WAVE_H, type Selection } from './time
 import { MusicPlayer, analyse, ENVELOPE_RATE, type Analysis } from './audio.js';
 import { songMap } from '../../shared/songmap.js';
 import type { ZoneFrame } from './fx.js';
-import { compileShow, activeSegments, newTrack, normaliseShow, uuid, type Show, type ShowClip, type ShowTrack, type Segment } from '../../shared/show.js';
+import { compileShow, activeSegments, segmentBri, newTrack, normaliseShow, uuid, type Show, type ShowClip, type ShowTrack, type Segment } from '../../shared/show.js';
 import { showDirArrow } from './dirpicker.js';
 import { lookFields } from './lookfields.js';
+import { curveEditor } from './curve.js';
 import { showSources, type OnlineSource } from '../../shared/onlineframe.js';
 import { zoneOfPlantAt, type Layout } from '../../shared/layout.js';
 import { isTextFx, segmentTexts, type SegmentText } from '../../shared/textfx.js';
@@ -149,7 +150,7 @@ export class ShowEditor {
     return [...activeSegments(this.segments, tMs).values()].map(s => {
       const t = this.texts.get(s);
       return {
-        zone: s.zone, fx: s.fx, pal: s.pal, bri: s.bri, scl: s.scl, rate: s.rate, c1: s.c1, c2: s.c2,
+        zone: s.zone, fx: s.fx, pal: s.pal, bri: segmentBri(s, tMs), scl: s.scl, rate: s.rate, c1: s.c1, c2: s.c2,
         mode: s.mode, group: s.group, ms: tMs - s.p0, dir: s.dir,
         text: t ? { text: t.str, box: t.box, target: t.target } : null,
       };
@@ -367,7 +368,7 @@ export class ShowEditor {
   }
 
   private clipInspector(box: HTMLElement, track: ShowTrack, c: ShowClip) {
-    box.innerHTML = `<div id="c-look"></div>
+    box.innerHTML = `<div id="c-look"></div><div id="c-curve"></div>
       <h2>Timing</h2>
       <div class="row"><label class="field">Start (s) <input id="c-start" type="number" step="0.05" min="0" value="${c.start.toFixed(2)}"></label>
       <label class="field">Length (s) <input id="c-dur" type="number" step="0.05" min="0.1" value="${c.duration.toFixed(2)}"></label></div>
@@ -380,6 +381,7 @@ export class ShowEditor {
       if (redraw) this.renderInspector(this.timeline.selection);
     };
     lookFields($('#c-look', box), c, { bpm: this.show.bpm, edit });
+    curveEditor($('#c-curve', box), c, this.show.bpm, edit);
     const num = (id: string, f: (v: number) => void) => {
       const el = box.querySelector<HTMLInputElement>(id);
       if (el) el.oninput = () => edit(() => f(Number(el.value)));
@@ -387,7 +389,7 @@ export class ShowEditor {
     num('#c-start', v => { if (v >= 0) c.start = v; });
     num('#c-dur', v => { if (v > 0) c.duration = v; });
     $('#c-dup', box).onclick = () => {
-      const d: ShowClip = { ...c, id: uuid(), start: c.start + c.duration };
+      const d: ShowClip = { ...c, id: uuid(), start: c.start + c.duration, curve: c.curve ? structuredClone(c.curve) : null };
       track.clips.push(d);
       track.clips.sort((a, b) => a.start - b.start);
       this.changed();

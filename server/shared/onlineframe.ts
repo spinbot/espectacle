@@ -2,7 +2,7 @@
 // colour. Used by the server (to stream it) and the website (to preview it).
 import type { Layout } from './layout.js';
 import type { Segment } from './show.js';
-import { activeSegments } from './show.js';
+import { activeSegments, segmentBri } from './show.js';
 import { isOnlineFx, renderOnline, type MediaFrames, type OnlineParams } from './online.js';
 import { dirVector, fxInfo, rateFromSpeed } from './catalog.js';
 import type { LightState } from './project.js';
@@ -15,6 +15,7 @@ export interface OnlineSource {
   dir: number[] | null;    // where the camera looks
   ms: number;              // time since it started
   zones: Set<number> | null;
+  level?: number;          // 0–1: its brightness curve now (1 or missing: full)
 }
 
 const UNIT = [0, 0, 0, 2048, -2048, 4096, 2048];
@@ -36,7 +37,8 @@ export function showSources(segs: Segment[], tMs: number, now = Date.now(), time
     let g = groups.get(key);
     if (!g) {
       g = { params: { fx: s.fx, pal: s.pal, c1: s.c1, c2: s.c2, scl: s.scl, rate: s.rate, text: s.text, media: s.media, target: s.target, now, timeZone },
-        mode: s.mode, group: s.group, dir: s.dir, ms: tMs - s.p0, zones: new Set() };
+        mode: s.mode, group: s.group, dir: s.dir, ms: tMs - s.p0, zones: new Set(),
+        level: s.curve ? segmentBri({ ...s, bri: 255 }, tMs) / 255 : 1 };
       groups.set(key, g);
     }
     g.zones!.add(zone);
@@ -128,6 +130,7 @@ export class OnlineFrame {
       if (!count) continue;
       const out = new Uint8Array(count * 3);
       renderOnline(src.params, src.ms, pts, count, out, src.params.media ? media(src.params.media) : null);
+      if (src.level != null && src.level < 1) for (let k = 0; k < out.length; k++) out[k] = Math.round(out[k] * src.level);
       for (let k = 0; k < count; k++) {
         const ci = refs[k * 2], i = refs[k * 2 + 1];
         const leds = L.controllers[ci].geo.length;

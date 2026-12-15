@@ -6,6 +6,37 @@ struct AreaInfo: Codable, Equatable {
     var pointCount: Int
 }
 
+/// A clip's brightness curve (shared/show.ts ClipCurve): points [position 0–1, level 0–1] in order,
+/// eased (smoothstep) between them, once over the clip ("clip") or again every cycle ("cycle").
+/// Edited on the website; the app keeps it and plays it.
+struct ClipCurve: Codable, Equatable {
+    var preset = "custom"
+    var span = "clip"
+    var points: [[Double]] = [[0, 1], [1, 1]]
+
+    static let presetNames = ["easeIn": "Ease in", "easeOut": "Ease out", "easeInOut": "Ease in and out",
+                              "swell": "Swell", "rise": "Rise", "decay": "Decay", "dip": "Dip"]
+    var name: String { Self.presetNames[preset] ?? "Custom" }
+    var everyCycle: Bool { span == "cycle" }
+
+    init() {}
+
+    private enum CodingKeys: String, CodingKey { case preset, span, points }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        preset = try c.decodeIfPresent(String.self, forKey: .preset) ?? "custom"
+        span = try c.decodeIfPresent(String.self, forKey: .span) ?? "clip"
+        points = (try c.decodeIfPresent([[Double]].self, forKey: .points) ?? []).filter { $0.count >= 2 }
+    }
+
+    /// Points cleaned up as the firmware takes them: in order, inside 0–1, at most eight.
+    var tidyPoints: [[Double]] {
+        let p = points.map { [min(1, max(0, $0[0])), min(1, max(0, $0[1]))] }.sorted { $0[0] < $1[0] }
+        return p.isEmpty ? [[0, 1], [1, 1]] : Array(p.prefix(8))
+    }
+}
+
 /// One block on a show timeline: an effect running between two times.
 struct ShowClip: Codable, Identifiable, Equatable {
     var id = UUID()
@@ -24,6 +55,7 @@ struct ShowClip: Codable, Identifiable, Equatable {
     var text: String? = nil         // online effects: marquee text
     var media: String? = nil        //   video file on the server
     var target: Double? = nil       //   countdown to (ms since 1970); nil = next Christmas
+    var curve: ClipCurve? = nil     // brightness over the clip or each cycle (edited on the website); nil = steady
 
     /// The direction as the firmware's unit vector, when this clip's effect moves and one is set.
     var dirVector: [Int]? {

@@ -21,6 +21,10 @@ struct ShowSeg {
   uint8_t  text;
   int16_t  box[4];
   uint32_t target;     // countdown: wall-clock seconds (0: next Christmas)
+  // Brightness curve (segments of 32 integers): 0 = none, else 1 + its index in the show's curves.
+  // curveMode 1: over curveSpan ms from the clip's start (p0); 2: repeating every curveSpan ms.
+  uint8_t  curve, curveMode;
+  uint32_t curveSpan;
 };
 
 bool     showBegin(uint32_t id, uint16_t count);   // allocate; stops any playback
@@ -28,6 +32,14 @@ bool     showAdd(uint16_t idx, const ShowSeg &s);
 #define  SHOW_TEXTS 64
 bool     showAddText(const char *text);                // texts come with the first chunk, in order
 uint8_t  showTextCount();
+// Brightness curves come with the first chunk ("cv": [[point, ...], ...]); each point is
+// (position 0-65535 << 8) | level 0-255, in order of position, at most SHOW_CURVE_POINTS.
+#define  SHOW_CURVES 32
+#define  SHOW_CURVE_POINTS 8
+bool     showAddCurve(const uint32_t *points, uint8_t n);
+uint8_t  showCurveCount();
+// A curve's level (0-255) at position u (0-65535): eased (smoothstep) between its points.
+uint8_t  showCurveLevel(const uint32_t *points, uint8_t n, uint16_t u);
 bool     showCommit();                             // checks the upload is complete
 void     showClear();
 void     showPlay(int64_t startUpMs, bool scene = false);   // uptime (ms) at which show time 0 happens; scene:
