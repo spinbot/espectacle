@@ -77,6 +77,8 @@ export class Speakers {
     const m = this.settings.get().music;
     const url = this.link(file);
     if (m.volume >= 0) await this.call('POST', '/services/media_player/volume_set', { entity_id: m.entity, volume_level: Math.min(m.volume, 100) / 100 }).catch(() => {});
+    // Play it once: a speaker left on repeat (e.g. by an earlier cast) would loop the song after the lights stop.
+    await this.call('POST', '/services/media_player/repeat_set', { entity_id: m.entity, repeat: 'off' }, 4000).catch(() => {});
     const asked = Date.now();
     await this.call('POST', '/services/media_player/play_media', { entity_id: m.entity, media_content_id: url, media_content_type: 'music' }, 10000);
     // Wait for it to say it's playing (up to 12 s), then read where it is.
@@ -114,6 +116,10 @@ export class Speakers {
   async stop() {
     const m = this.settings.get().music;
     if (!m.entity || !this.api()) return;
+    // Repeat off and the queue emptied too, so a player with a queue (e.g. Music Assistant) can't start
+    // the song again after it stops. Players without these just refuse them.
+    await this.call('POST', '/services/media_player/repeat_set', { entity_id: m.entity, repeat: 'off' }, 4000).catch(() => {});
     await this.call('POST', '/services/media_player/media_stop', { entity_id: m.entity }).catch(e => console.error('speaker stop:', e.message));
+    await this.call('POST', '/services/media_player/clear_playlist', { entity_id: m.entity }, 4000).catch(() => {});
   }
 }

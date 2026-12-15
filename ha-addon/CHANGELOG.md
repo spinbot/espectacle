@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Music on speakers: the song is always stopped when a schedule ends (it could keep playing if the speaker was slow to report it had started), and songs play once even if the speaker was left on repeat. Stopping also turns repeat off and clears the speaker's queue, so it can't start the song again.
+- Props (website): Restore 3D from a backup… on a prop's card puts back just that prop's scan or shape from a backup file (optionally its place in the yard too), leaving the rest of the project as it is.
+- Show editor (website): each effect can have a brightness curve – Ease in, Ease out, Ease in and out, Swell, Rise, Decay, Dip, or drag your own – over the whole effect or repeating every cycle. Shown on the timeline; the iPhone app keeps and plays them. Needs the updated controller firmware (older firmware plays the effect steady).
+
 ## 1.16.11
 
 - Create with AI (show editor): Claude lights a show to its music, from the song's tempo, sections and hits and your props, with your direction; change it by asking, or undo. Needs an Anthropic API key in Settings → AI.

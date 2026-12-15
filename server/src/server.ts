@@ -500,6 +500,25 @@ export function makeApp() {
     res.setHeader('Content-Disposition', `attachment; filename="${backupName()}"`);
     try { await writeBackup(dataDir, res); } catch (e) { console.error('backup:', e); res.destroy(e as Error); }
   });
+  // The props in a backup, with their 3D (scan or drawn shape) and place in the yard, so one prop's 3D can
+  // be put back (website prop card) without restoring the rest. Reads only the project from the file.
+  app.post('/api/backup/props', async (req, res) => {
+    let dir: string | null = null;
+    try {
+      dir = await unpackBackup(dataDir, req, ['project.json']);
+      const raw = JSON.parse(await fs.readFile(path.join(dir, 'project.json'), 'utf8'));
+      const data = (raw?.data ?? raw) as AppData;
+      if (!Array.isArray(data?.plants)) throw new Error('the project in that backup is damaged');
+      res.json({
+        updated: raw?.updated ?? null,
+        props: data.plants.map(p => ({ id: p.id, name: p.name, x: p.x, y: p.y, z: p.z, rotation: p.rotation, map: p.map ?? null, shape: p.shape ?? null })),
+      });
+    } catch (e) {
+      res.status(400).json({ error: (e as Error).message });
+    } finally {
+      if (dir) await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
+    }
+  });
   app.post('/api/restore', async (req, res) => {
     let dir: string | null = null;
     try {

@@ -18,6 +18,55 @@ export interface ShowClip {
   text?: string | null;     // online effects: marquee text
   media?: string | null;    //   video file
   target?: number | null;   //   countdown to (ms); null = next Christmas
+  curve?: ClipCurve | null; // brightness over the clip (or each cycle); null = steady
+}
+
+/**
+ * A clip's brightness curve: points [position 0–1, level 0–1] in order of position, eased between them.
+ * span 'clip': once over the whole clip (stretches with it); 'cycle': again every cycle (beats or seconds).
+ * preset: the preset it came from ('custom' once edited), for showing its name.
+ */
+export interface ClipCurve {
+  preset: string;
+  span: 'clip' | 'cycle';
+  points: [number, number][];
+}
+
+export const CURVE_MAX_POINTS = 8;
+
+export const CURVE_PRESETS: { id: string; name: string; points: [number, number][] }[] = [
+  { id: 'easeIn', name: 'Ease in', points: [[0, 0], [0.25, 1], [1, 1]] },
+  { id: 'easeOut', name: 'Ease out', points: [[0, 1], [0.75, 1], [1, 0]] },
+  { id: 'easeInOut', name: 'Ease in and out', points: [[0, 0], [0.2, 1], [0.8, 1], [1, 0]] },
+  { id: 'swell', name: 'Swell', points: [[0, 0], [0.5, 1], [1, 0]] },
+  { id: 'rise', name: 'Rise', points: [[0, 0], [1, 1]] },
+  { id: 'decay', name: 'Decay', points: [[0, 1], [1, 0]] },
+  { id: 'dip', name: 'Dip', points: [[0, 1], [0.5, 0.15], [1, 1]] },
+];
+
+export const curveName = (c: ClipCurve | null | undefined) =>
+  !c ? 'Steady' : CURVE_PRESETS.find(p => p.id === c.preset)?.name ?? 'Custom';
+
+/** The level (0–1) of a curve at position u (0–1): smoothstep between points, as the firmware does. */
+export function curveLevel(points: [number, number][], u: number): number {
+  if (!points.length) return 1;
+  if (u <= points[0][0]) return points[0][1];
+  for (let i = 0; i + 1 < points.length; i++) {
+    const [a, l0] = points[i], [b, l1] = points[i + 1];
+    if (u > b) continue;
+    if (b <= a) return l1;
+    let f = (u - a) / (b - a);
+    f = f * f * (3 - 2 * f);
+    return l0 + (l1 - l0) * f;
+  }
+  return points[points.length - 1][1];
+}
+
+/** Points cleaned up: in order, inside 0–1, at most CURVE_MAX_POINTS. */
+export function tidyCurve(c: ClipCurve): ClipCurve {
+  const cl = (v: number) => Math.min(1, Math.max(0, Number.isFinite(v) ? v : 0));
+  const points = c.points.map(([u, l]) => [cl(u), cl(l)] as [number, number]).sort((a, b) => a[0] - b[0]).slice(0, CURVE_MAX_POINTS);
+  return { preset: c.preset ?? 'custom', span: c.span === 'cycle' ? 'cycle' : 'clip', points: points.length ? points : [[0, 1], [1, 1]] };
 }
 
 export interface ShowTrack {
@@ -61,7 +110,7 @@ export const newShow = (name: string): Show => ({
 
 export const newClip = (start: number, duration: number, template?: Partial<ShowClip>): ShowClip => ({
   fx: 1, pal: 2, bri: 255, scl: 128, c1: 0xff0000, c2: 0x00a000, beats: 4, seconds: 2, dirYaw: null, dirPitch: null, text: null, media: null, target: null,
-  ...template, id: uuid(), start, duration,
+  curve: null, ...template, id: uuid(), start, duration,
 });
 
 /** Fills in anything missing (older or hand-edited data) so the app can always read it back. */
@@ -91,6 +140,26 @@ export interface Segment {
   text?: string | null;   // online effects only (drawn by the server; not sent to the controllers)
   media?: string | null;
   target?: number | null;
+  /** Brightness curve: mode 1 once over `span` ms from p0, 2 again every `span` ms. */
+  curve?: { points: [number, number][]; mode: 1 | 2; span: number } | null;
+}
+
+/** A segment's brightness at show time tMs, with its curve. */
+export function segmentBri(s: Segment, tMs: number): number {
+  const c = s.curve;
+  if (!c || c.span <= 0) return s.bri;
+  let at = Math.max(0, tMs - s.p0);
+  if (c.mode === 2) at %= c.span; else at = Math.min(at, c.span);
+  return Math.round(s.bri * curveLevel(c.points, at / c.span));
+}
+
+/** The curve as a compiled segment carries it (null when steady). */
+function segCurve(c: ShowClip, bpm?: number | null): Segment['curve'] {
+  if (!c.curve?.points?.length) return null;
+  const cycle = c.curve.span === 'cycle';
+  const span = cycle ? Math.round(clipCycle(c, bpm) * 1000) : ms(c.duration);
+  if (span <= 0) return null;
+  return { points: tidyCurve(c.curve).points, mode: cycle ? 2 : 1, span };
 }
 
 const UNIT = [0, 0, 0, 2048, -2048, 4096, 2048];
@@ -138,13 +207,14 @@ export function compileShow(show: Show, plants: Plant[], zoneOf: (i: number) => 
         zone, t0: a, t1: b, p0: ms(c.start), fx: c.fx, pal: c.pal, bri: c.bri, scl: c.scl,
         rate: rateForCycle(clipCycle(c, show.bpm)), c1: c.c1, c2: c.c2,
         mode: win.track.together ? 2 : 1, group: win.track.together ? frames.get(win.track.id) ?? UNIT : UNIT,
-        dir: clipDir(c),
+        dir: clipDir(c), curve: segCurve(c, show.bpm),
         ...(isOnlineFx(c.fx) ? { text: c.text ?? null, media: c.media ?? null, target: c.target ?? null } : {}),
       };
       const last = out[out.length - 1];
       if (last && last.zone === zone && last.t1 === a && last.p0 === seg.p0 && last.fx === seg.fx && last.pal === seg.pal &&
           last.bri === seg.bri && last.scl === seg.scl && last.rate === seg.rate && last.c1 === seg.c1 && last.c2 === seg.c2 &&
           last.mode === seg.mode && last.group.join() === seg.group.join() && String(last.dir) === String(seg.dir) &&
+          JSON.stringify(last.curve) === JSON.stringify(seg.curve) &&
           last.text === seg.text && last.media === seg.media && last.target === seg.target) {
         last.t1 = b;
       } else {

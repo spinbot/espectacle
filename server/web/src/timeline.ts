@@ -1,6 +1,6 @@
 // Canvas timeline for the show editor: ruler, waveform, beat grid, one lane per track, clips.
 import type { Show, ShowClip, ShowTrack } from '../../shared/show.js';
-import { newClip } from '../../shared/show.js';
+import { newClip, clipCycle, curveLevel } from '../../shared/show.js';
 import { PALETTES, fxInfo } from '../../shared/catalog.js';
 import { ENVELOPE_RATE } from './audio.js';
 
@@ -177,6 +177,28 @@ export class Timeline {
     roundRect(g, x0, y, x1 - x0, h, 6);
     g.fill();
     g.globalAlpha = 1;
+    if (c.curve?.points?.length && x1 - x0 > 8) {
+      // Its brightness curve, as a line across the clip (repeating every cycle).
+      const span = c.curve.span === 'cycle' ? clipCycle(c, this.host.show().bpm) : c.duration;
+      const n = Math.max(2, Math.min(400, Math.round(x1 - x0)));
+      g.save();
+      g.beginPath();
+      g.rect(x0, y, x1 - x0, h);
+      g.clip();
+      g.beginPath();
+      for (let i = 0; i <= n; i++) {
+        const t = c.duration * i / n;
+        const u = span > 0 ? (c.curve.span === 'cycle' ? (t % span) / span : Math.min(1, t / span)) : 1;
+        const px = x0 + (x1 - x0) * i / n, py = y + h - 3 - (h - 6) * curveLevel(c.curve.points, u);
+        if (i) g.lineTo(px, py); else g.moveTo(px, py);
+      }
+      g.strokeStyle = 'rgba(255,255,255,0.85)';
+      g.lineWidth = 1.5;
+      g.shadowColor = '#000';
+      g.shadowBlur = 2;
+      g.stroke();
+      g.restore();
+    }
     g.lineWidth = selected ? 2.5 : 1;
     g.strokeStyle = selected ? '#ffffff' : 'rgba(0,0,0,0.5)';
     roundRect(g, x0, y, x1 - x0, h, 6);

@@ -496,6 +496,9 @@ struct DeviceInfo: Codable {
     /// Firmware 1.15 draws Marquee, Countdown and messages itself when it is given the text.
     var textFx: Bool?
     var supportsText: Bool { textFx == true }
+    /// Plays clips' brightness curves (32-integer show segments).
+    var curves: Bool?
+    var supportsCurves: Bool { curves == true }
 
     func firmwareAtLeast(_ major: Int, _ minor: Int) -> Bool {
         let v = (fw ?? "0").split(separator: ".").compactMap { Int($0) } + [0, 0, 0]

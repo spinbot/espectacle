@@ -146,8 +146,9 @@ struct DeviceClient {
     }
 
     /// Uploads a compiled show: nineteen integers per segment, twenty-three with directions (firmware
-    /// 1.6+), or twenty-nine with text effects and their `texts` (firmware 1.15+; see ShowCompiler).
-    func uploadShow(_ segments: [[Int]], id: UInt32, texts: [String]? = nil) async throws {
+    /// 1.6+), twenty-nine with text effects and their `texts` (firmware 1.15+), or thirty-two with
+    /// brightness `curves` (firmware with "curves"; see ShowCompiler).
+    func uploadShow(_ segments: [[Int]], id: UInt32, texts: [String]? = nil, curves: [[Int]]? = nil) async throws {
         let per = segments.first?.count ?? 19
         let chunk = 50
         var offset = 0
@@ -159,6 +160,7 @@ struct DeviceClient {
             let flat = segments[offset..<end].flatMap { $0 }
             var body: [String: Any] = ["s": flat]
             if offset == 0, let texts { body["t"] = texts }
+            if offset == 0, let curves { body["cv"] = curves }
             try await request("POST", "/api/show", query: q, json: body, timeout: 8)
             offset = end
         } while offset < segments.count
