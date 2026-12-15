@@ -13,6 +13,12 @@ import { zoneOfPlantAt, type Layout } from '../../shared/layout.js';
 import { isTextFx, segmentTexts, type SegmentText } from '../../shared/textfx.js';
 import type { AppData } from '../../shared/project.js';
 
+/** Paused and untouched this long, On the lights turns itself off. */
+const PROJECT_IDLE_MS = 2 * 60 * 1000;
+const PROJECT_TITLE = 'Show this on the real lights: this computer draws every frame and the server sends it to the controllers. ' +
+  'While it is on they show only this (no schedules). They go back to normal a few seconds after you turn it off, leave the Shows tab, ' +
+  'or leave the editor paused for 2 minutes.';
+
 export interface EditorHost {
   data(): AppData;
   layout(): Layout;
@@ -47,7 +53,7 @@ export class ShowEditor {
         <button id="t-play" title="Play / pause (space)">▶</button>
         <button id="t-stop" title="Back to the start">⏮</button>
         <span id="t-time" class="time"></span>
-        <button id="t-lights" class="lights" title="Show this on the real lights: this computer draws every frame and the server sends it to the controllers. They go back to normal a few seconds after you turn it off.">💡 On the lights</button>
+        <button id="t-lights" class="lights" title="${PROJECT_TITLE}">💡 On the lights</button>
         <span class="spacer"></span>
         <label class="toggle"><input id="t-snap" type="checkbox" checked> Snap to beats</label>
         <label class="toggle"><input id="t-follow" type="checkbox" checked> Follow</label>
@@ -89,13 +95,31 @@ export class ShowEditor {
 
   get exists() { return (this.host.data().shows as Show[]).some(x => x.id === this.showId); }
 
+  /** When the editor was last used (played, moved, edited): paused and left alone, it lets go of the lights. */
+  private lastActive = Date.now();
+  private touch() { this.lastActive = Date.now(); }
+
   setProjecting(on: boolean, error?: string) {
     this.projecting = on;
+    this.touch();
     const b = this.pane.querySelector<HTMLButtonElement>('#t-lights');
     if (!b) return;
     b.classList.toggle('on', on);
     b.textContent = on ? '💡 On the lights ●' : '💡 On the lights';
+    if (on) b.title = PROJECT_TITLE;
     if (error) b.title = `Couldn't reach the server: ${error}`;
+  }
+
+  /**
+   * On the lights takes the controllers over completely (no schedules or looks while it's on): it turns
+   * itself off when the editor has been paused and left alone for a while.
+   */
+  private idleOff() {
+    if (this.projecting && !this.playing && Date.now() - this.lastActive > PROJECT_IDLE_MS) {
+      this.setProjecting(false);
+      const b = this.pane.querySelector<HTMLButtonElement>('#t-lights');
+      if (b) b.title = 'Turned off after 2 minutes paused, so the lights went back to their schedule and look. Click to show the editor on the lights again.';
+    }
   }
 
   close() {
@@ -140,6 +164,7 @@ export class ShowEditor {
   private texts = new Map<Segment, SegmentText & { str: string }>();
 
   private changed() {
+    this.touch();
     this.recompile();
     this.host.save();
   }
@@ -165,6 +190,7 @@ export class ShowEditor {
 
   /** Called every animation frame by the page. */
   tick() {
+    this.idleOff();
     if (this.playing) {
       const t = this.music.position;
       if (t >= this.show.duration) { this.stop(); this.timeline.setPosition(this.show.duration); }
@@ -175,7 +201,7 @@ export class ShowEditor {
 
   // ---------- transport ----------
 
-  private toggle() { this.playing ? this.stop() : this.play(); }
+  private toggle() { this.touch(); this.playing ? this.stop() : this.play(); }
 
   private play() {
     this.music.play(this.timeline.position);
@@ -187,11 +213,13 @@ export class ShowEditor {
     if (this.playing) this.timeline.position = Math.max(0, this.music.position);
     this.music.stop();
     this.playing = false;
+    this.touch();
     const b = this.pane.querySelector('#t-play');
     if (b) b.textContent = '▶';
   }
 
   private seek(t: number) {
+    this.touch();
     t = Math.min(Math.max(0, t), this.show.duration);
     if (this.playing) this.music.play(t);
     this.timeline.setPosition(t);

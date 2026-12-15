@@ -158,6 +158,7 @@ export function renderDevices(box: HTMLElement) {
           <span>${d.leds} LEDs on ${d.strings.length} string${d.strings.length === 1 ? '' : 's'} (GPIO ${d.strings.map(s => s.pin).join(', ')})</span>
           ${d.online ? `<span>WiFi ${i.ap ? 'setup hotspot' : `${esc(i.ssid ?? '')} ${i.rssi ?? ''} dBm`}</span><span>Up ${uptime(i.up ?? 0)}</span>` : '<span>Not responding</span>'}
           ${i.playing ? '<span>Playing a show</span>' : ''}
+          ${d.online && i.ddp ? '<span class="warn" title="Frames sent to it (the show editor\'s On the lights, or xLights) take it over completely; it goes back to its shows and look 2.5 s after they stop.">Taken over by streamed frames</span>' : ''}
         </div>
         ${u && (u.state === 'uploading' || u.state === 'restarting')
           ? `<div class="ota-progress"><div style="width:${Math.round(u.progress * 100)}%"></div></div>

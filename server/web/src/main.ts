@@ -606,6 +606,8 @@ function selectTab(name: string) {
     b.setAttribute('aria-selected', String(b.dataset.tab === name));
   });
   for (const t of Object.keys(TAB_TITLES)) $(`tab-${t}`).hidden = t !== name;
+  // Away from the show editor, it lets go of the lights (they'd otherwise stay on its frame, not the schedule).
+  if (name !== 'shows' && editor?.projecting) editor.setProjecting(false);
   $('tab-title').textContent = TAB_TITLES[name];
   document.title = `${TAB_TITLES[name]} · ESPectacle`;
   if (name === 'schedule') buildSchedule();

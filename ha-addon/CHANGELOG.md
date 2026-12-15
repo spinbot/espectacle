@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Show editor (website): On the lights now lets go of the lights when you leave the Shows tab or leave the editor paused for 2 minutes. Before, it could keep the controllers showing its frame, so scheduled shows didn't appear on them. The Devices tab shows when a controller is taken over by streamed frames.
+
 ## 1.16.13
 
 - Music on speakers: the song is always stopped when a schedule ends (it could keep playing if the speaker was slow to report it had started), and songs play once even if the speaker was left on repeat. Stopping also turns repeat off and clears the speaker's queue, so it can't start the song again.
