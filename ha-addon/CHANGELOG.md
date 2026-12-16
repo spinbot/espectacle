@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.16.16
 
 - Controller speakers: the second song of a schedule (a show repeating) no longer goes quiet after a few seconds. Needs the updated controller firmware.
 - Devices: a controller can be only a speaker, with no LED strings (remove its strings in Set up once the speaker is ticked). It plays the shows' music and gets no lights. Needs the updated controller firmware.
