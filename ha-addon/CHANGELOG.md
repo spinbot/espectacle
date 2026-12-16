@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.16.15
 
 - Schedules and shows: a controller that can't take or start the show (unreachable, show too big for it, refused) is now named in the status message and the log instead of silently staying dark, and during a schedule it is tried again every few seconds.
 - Shows: each controller now gets only the parts of a show for the props it has LEDs on (server and iPhone app), so much bigger shows fit on boards without PSRAM ("show too big: this controller fits … segments").
