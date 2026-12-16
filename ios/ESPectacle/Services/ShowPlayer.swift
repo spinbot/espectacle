@@ -183,24 +183,47 @@ final class ShowPlayer: ObservableObject {
         }
         let ints = segments.map { $0.ints(withDirection: withDir) }
         // Controllers with firmware 1.15+ draw text clips themselves: they get the text version.
-        let textUp = ShowCompiler.textUpload(segments, geo: store.controllerGeometry()?.geo)
+        let geo = store.controllerGeometry()?.geo
+        let textUp = ShowCompiler.textUpload(segments, geo: geo)
         // Controllers that play brightness curves get the curve version (they draw text too).
         let curveUp = ShowCompiler.curveUpload(segments, text: textUp)
-        var ids: [String: UInt32] = [:]
+        // Each controller gets only the segments for the props it has LEDs on (as the server does): boards
+        // without PSRAM only fit so many segments.
+        var plans: [String: (rows: [[Int]], texts: [String]?, curves: [[Int]]?, id: UInt32)] = [:]
         for c in controllers {
-            if let curveUp, store.online[c.id]?.supportsCurves == true { ids[c.id] = curveUp.id; continue }
-            ids[c.id] = textUp != nil && store.online[c.id]?.supportsText == true ? textUp!.id : id
+            var plan: (rows: [[Int]], texts: [String]?, curves: [[Int]]?, id: UInt32)
+            if let curveUp, store.online[c.id]?.supportsCurves == true {
+                plan = (curveUp.ints, curveUp.texts, curveUp.curves, curveUp.id)
+            } else if let textUp, store.online[c.id]?.supportsText == true {
+                plan = (textUp.ints, textUp.texts, nil, textUp.id)
+            } else {
+                plan = (ints, nil, nil, id)
+            }
+            let zones = Set((geo?[c.id] ?? []).compactMap { $0.count > 7 ? $0[7] : nil })
+            if !zones.isEmpty {
+                var mine = plan.rows.filter { zones.contains($0[0]) }
+                if mine.count < plan.rows.count {
+                    if mine.isEmpty { mine = Array(plan.rows.prefix(1)) }   // none of its props: one segment it ignores
+                    var h = FNV1a()
+                    for row in mine { for v in row { h.add(v) } }
+                    h.add(Int(plan.id))
+                    h.add(mine.first?.count ?? 0)
+                    plan = (mine, plan.texts, plan.curves, max(h.value, 1))
+                }
+            }
+            plans[c.id] = plan
         }
+        var ids: [String: UInt32] = [:]
+        for c in controllers { ids[c.id] = plans[c.id]?.id ?? id }
 
         var failures: [String] = []
         await withTaskGroup(of: String?.self) { group in
             for c in controllers {
                 let cid = ids[c.id] ?? id
-                let useCurve = curveUp != nil && cid == curveUp!.id
-                let useText = !useCurve && textUp != nil && cid == textUp!.id
-                let rows = useCurve ? curveUp!.ints : useText ? textUp!.ints : ints
-                let texts = useCurve ? curveUp!.texts : useText ? textUp!.texts : nil
-                let curves = useCurve ? curveUp!.curves : nil
+                let plan = plans[c.id]
+                let rows = plan?.rows ?? ints
+                let texts = plan?.texts
+                let curves = plan?.curves
                 let loaded = store.online[c.id]?.showId == cid
                 group.addTask {
                     if loaded { return nil }

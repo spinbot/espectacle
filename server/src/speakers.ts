@@ -69,6 +69,13 @@ export class Speakers {
     return `${base}/music/${this.sign(file)}/${encodeURIComponent(file)}`;
   }
 
+  /** The address a controller's own speaker fetches the song from, as PCM (pcm.ts); it adds ?from=<sample>. */
+  pcmLink(file: string): string {
+    const base = this.settings.get().build.serverUrl.replace(/\/+$/, '');
+    if (!base) throw new Error('set this server\'s address (Settings → Firmware builds) so the controllers\' speakers can fetch the music');
+    return `${base}/pcm/${this.sign(file)}/${encodeURIComponent(file)}`;
+  }
+
   /**
    * Starts the song on the speaker and waits until it is playing. Returns the server-clock time (ms) of
    * the song's 0:00 as the speaker plays it (with what zero() needs to check it again later), or throws.

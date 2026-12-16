@@ -21,6 +21,7 @@ import { Media } from './media.js';
 import { Settings } from './settings.js';
 import { Actions } from './actions.js';
 import { HomeAssistant } from './homeassistant.js';
+import { Pcm } from './pcm.js';
 import { Speakers } from './speakers.js';
 import { PropLooks } from './proplooks.js';
 import { AiShows } from './ai.js';
@@ -58,7 +59,8 @@ builder.onDone = job => {
 const timeZone = () => settings.get().timeZone !== 'UTC' ? settings.get().timeZone : storage.get().data.schedule?.timeZone ?? 'UTC';
 const streamer = new Streamer(() => storage.get().data, media, timeZone, controllers);
 const speakers = new Speakers(settings);
-const scheduler = new Scheduler(() => storage.get().data, controllers, streamer, speakers);
+const pcm = new Pcm(path.join(dataDir, 'pcm'), name => storage.audioPath(name));
+const scheduler = new Scheduler(() => storage.get().data, controllers, streamer, speakers, pcm);
 const propLooks = new PropLooks(dataDir, () => storage.get().data, controllers, () => timeZone());
 const aiShows = new AiShows(dataDir, settings);
 const actions = new Actions(storage, controllers, scheduler, streamer, settings, () => announce(), propLooks);
@@ -112,6 +114,14 @@ export function makeApp() {
     try { file = storage.audioPath(req.params.name); } catch { res.status(400).end(); return; }
     if (!speakers.verify(req.params.sig, req.params.name)) { res.status(403).end(); return; }
     res.sendFile(file, err => { if (err && !res.headersSent) res.status(404).end(); });
+  });
+
+  // The same for the controllers' own speakers: the song as PCM, from any sample on.
+  app.get('/pcm/:sig/:name', async (req, res) => {
+    try { storage.audioPath(req.params.name); } catch { res.status(400).end(); return; }
+    if (!speakers.verify(req.params.sig, req.params.name)) { res.status(403).end(); return; }
+    try { await pcm.send(req.params.name, Number(req.query.from) || 0, res); }
+    catch (e) { console.error('pcm:', (e as Error).message); if (!res.headersSent) res.status(404).end(); }
   });
 
   app.use('/api', auth.middleware);
@@ -259,7 +269,12 @@ export function makeApp() {
     if (!name) { res.status(400).json({ error: 'give it a name' }); return; }
     if (!strings.length || strings.length > 4) { res.status(400).json({ error: 'between 1 and 4 strings' }); return; }
     try {
-      const info = await request(c.host, 'POST', '/api/config', { name, maxMilliamps, strings }, 8000);
+      // An I2S speaker on the controller (MAX98357A): false removes it, missing leaves it as it is.
+      const sp = b.speaker;
+      const speaker = sp === false ? false : sp && typeof sp === 'object'
+        ? { bclk: Math.round(Number(sp.bclk)), lrc: Math.round(Number(sp.lrc)), din: Math.round(Number(sp.din)), vol: Math.max(0, Math.min(100, Math.round(Number(sp.vol) || 0))) }
+        : undefined;
+      const info = await request(c.host, 'POST', '/api/config', { name, maxMilliamps, strings, ...(speaker !== undefined ? { speaker } : {}) }, 8000);
       if (info && typeof info === 'object') controllers.status.set(c.id, info as Record<string, unknown>);
       const fresh = storage.get();
       const data = structuredClone(fresh.data);
@@ -574,6 +589,7 @@ async function main() {
   await settings.init();
   await firmware.init();
   await streamer.init();
+  await streamer.loadEffects(path.join(webDir, 'fx.wasm'));
   scheduler.start();
   await propLooks.init();
   await aiShows.init();

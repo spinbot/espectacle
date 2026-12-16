@@ -87,6 +87,8 @@ export interface Show {
   beatOffset: number;
   latencyMs: number;
   tracks: ShowTrack[];
+  /** Played by the server drawing every frame and streaming it (no upload, no size limit, needs the server running). */
+  stream?: boolean;
 }
 
 /**
@@ -118,6 +120,7 @@ export function normaliseShow(s: Partial<Show> & { id: UUID }): Show {
   return {
     id: s.id, name: s.name ?? 'Show', audioFile: s.audioFile ?? null, audioName: s.audioName ?? null,
     duration: s.duration ?? 60, bpm: s.bpm ?? null, beatOffset: s.beatOffset ?? 0, latencyMs: s.latencyMs ?? 0,
+    stream: s.stream ?? false,
     tracks: (s.tracks ?? []).map(t => ({
       id: t.id ?? uuid(), targets: t.targets ?? [], together: t.together ?? false, muted: t.muted ?? false,
       clips: (t.clips ?? []).map(c => ({ ...newClip(c.start ?? 0, c.duration ?? 1), ...c })),

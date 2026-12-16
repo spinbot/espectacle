@@ -17,6 +17,7 @@
 #include "leds.h"
 #include "show.h"
 #include "ddp.h"
+#include "audio.h"
 #include "build_config.h"
 #ifdef ESPECTACLE_SERVER
 #include <HTTPClient.h>
@@ -196,6 +197,12 @@ static void handleInfo() {
   d["scenes"] = true;                  // POST /api/show/play {"scene": true} loops (the normal look as a scene)
   d["showQueue"] = true;               // POST /api/show/play with a later start while it plays: carries on until then
   d["curves"] = true;                  // show segments of 32 integers with brightness curves ("cv" in the upload)
+  d["audio"] = true;                   // a speaker can be set up ("speaker" in /api/config) and play: POST /api/audio
+  if (cfg.speaker.on) {
+    JsonObject sp = d["speaker"].to<JsonObject>();
+    sp["bclk"] = cfg.speaker.bclk; sp["lrc"] = cfg.speaker.lrc; sp["din"] = cfg.speaker.din; sp["vol"] = cfg.speaker.vol;
+    sp["ready"] = audioReady(); sp["playing"] = audioPlaying();
+  }
   d["scanColor"] = true;               // POST /api/solo?m=...: several LEDs at once in colours (colour scans)
   d["zonesId"] = zoneLooksId;
   d["offLeds"] = true;
@@ -259,12 +266,30 @@ static void handleConfig() {
     }
     if (n.nStrings == 0) return sendErr(400, "at least one string required");
   }
+  // "speaker": {"bclk", "lrc", "din", "vol"} - an I2S amplifier (MAX98357A); false or {"on": false}: none.
+  if ((d["speaker"].is<bool>() && !d["speaker"].as<bool>()) || (d["speaker"].is<JsonObject>() && d["speaker"]["on"].is<bool>() && !d["speaker"]["on"].as<bool>())) {
+    n.speaker.on = false;
+  } else if (d["speaker"].is<JsonObject>()) {
+    JsonObject sp = d["speaker"];
+    int b = sp["bclk"] | -1, l = sp["lrc"] | -1, p = sp["din"] | -1;
+    if (!validPin(b) || !validPin(l) || !validPin(p)) return sendErr(400, "invalid speaker GPIO pin");
+    if (b == l || b == p || l == p) return sendErr(400, "the speaker needs three different pins");
+    n.speaker = {true, (int8_t)b, (int8_t)l, (int8_t)p, (uint8_t)constrain((int)(sp["vol"] | 60), 0, 100)};
+  }
+  if (n.speaker.on) {
+    for (int k = 0; k < n.nStrings; k++) {
+      int sp = n.strings[k].pin;
+      if (sp == n.speaker.bclk || sp == n.speaker.lrc || sp == n.speaker.din) return sendErr(400, "a speaker pin is also an LED string's pin");
+    }
+  }
+  bool speakerChanged = memcmp(&n.speaker, &cfg.speaker, sizeof(cfg.speaker)) != 0;
 
   bool stringsChanged = n.nStrings != cfg.nStrings ||
                         memcmp(n.strings, cfg.strings, sizeof(cfg.strings)) != 0;
   cfg = n;
   configSave();
   if (stringsChanged) ledsBegin();
+  if (speakerChanged) audioBegin(cfg.speaker);
   String h = hostFromName(cfg.name);
   if (h != hostName) {               // renamed: <name>.local follows now, the router's DNS after a restart
     hostName = h;
@@ -537,6 +562,23 @@ static void handleShowGet() {
 
 // POST /api/show/play {"id":<show id>,"start":<uptime ms at show time 0>[,"scene":true]} - scene: the normal
 // look, made of tracks (loops instead of ending; props with their own look keep it)
+// POST /api/audio {"url", "start" (uptime ms when the song's 0:00 sounds), "queue"}: plays a show's music on
+// the speaker (mono 16-bit PCM at 22050 Hz from the url, which takes "&from=<sample>"). {"stop": true} stops
+// it; {"vol": 0-100} sets the volume (not saved: /api/config does that).
+static void handleAudio() {
+  JsonDocument d;
+  if (!readBody(d)) return;
+  if (!cfg.speaker.on) return sendErr(409, "no speaker set up");
+  if (d["vol"].is<int>()) audioVolume((uint8_t)constrain(d["vol"].as<int>(), 0, 100));
+  if (d["stop"] | false) audioStop();
+  else if (d["url"].is<const char *>()) {
+    const char *url = d["url"];
+    if (strlen(url) >= 200 || strncmp(url, "http://", 7) != 0) return sendErr(400, "bad audio url");
+    audioPlay(url, d["start"].as<long long>(), d["queue"] | false);
+  }
+  sendOk();
+}
+
 static void handleShowPlay() {
   JsonDocument d;
   if (!readBody(d)) return;
@@ -682,6 +724,7 @@ static void httpBegin() {
   server.on("/api/show", HTTP_GET, handleShowGet);
   server.on("/api/show", HTTP_POST, handleShowUpload);
   server.on("/api/show/play", HTTP_POST, handleShowPlay);
+  server.on("/api/audio", HTTP_POST, handleAudio);
   server.on("/api/show/stop", HTTP_POST, handleShowStop);
   server.on("/api/reboot", HTTP_POST, handleReboot);
   server.on("/api/update", HTTP_POST, handleUpdateDone, handleUpdateUpload);
@@ -715,6 +758,7 @@ void setup() {
   deviceId = idbuf;
   LittleFS.begin(true);
   settingsLoad();
+  if (cfg.speaker.on) audioBegin(cfg.speaker);
   hostName = hostFromName(cfg.name);
   fxInit();
   sketchSize = ESP.getSketchSize();      // slow (reads the whole image), so once, before the lights start

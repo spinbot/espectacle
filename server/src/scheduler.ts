@@ -12,12 +12,14 @@ import { Controllers, request } from './controllers.js';
 import { segmentTexts } from '../shared/textfx.js';
 import { findScene, sceneAsShow, scenesOf, SCENE_SECONDS, type Scene } from '../shared/scene.js';
 import type { Streamer } from './streamer.js';
+import type { Pcm } from './pcm.js';
 import type { Speakers } from './speakers.js';
 
 const OTHER_ZONE = 31;
 // Start shows this far ahead of now once they're loaded. A controller whose start arrives late still joins at
 // the right point (the start is in its own clock), so this only needs to cover the start messages.
 const LEAD_MS = 350;
+const DEVICE_AUDIO_LEAD_MS = 1500;       // a show with music on the controllers' own speakers starts this far ahead
 const GAP_MS = 0;               // pause between shows
 const MUSIC_HEAD_MAX = 8000;    // start a repeated show's song up to this much early (the speaker is slow to start)
 const QUEUE_AHEAD_MS = 1500;    // a repeated show without music: sent this early, to start exactly as it ends
@@ -43,6 +45,21 @@ const fwAtLeast = (fw: unknown, major: number, minor: number) => {
 };
 
 /** Segment as the firmware's integers: 19, or 23 with the direction (ShowCompiler.Segment.ints). */
+/**
+ * What's playing: the show in each kind of upload, and which zones (props) each controller has LEDs on,
+ * so it only gets those zones' segments (per: its upload, made when first needed).
+ */
+interface Current {
+  show: Show; plain: ShowUpload; text: ShowUpload | null; curve?: ShowUpload | null; t0: number; endsAt: number; scene?: boolean;
+  zones?: Map<string, Set<number>>; per?: Map<string, ShowUpload>;
+  stream?: boolean;        // drawn by the server and streamed whole (Show.stream): nothing loaded on the controllers
+}
+
+/** The zones each controller has LEDs on. */
+const controllerZones = (layout: Layout) => new Map(layout.controllers.map(c => [c.id, new Set(c.geo.map(g => g[7]))]));
+
+const errText = (e: unknown) => (e instanceof Error ? e.message : String(e)).slice(0, 160);
+
 function segmentInts(s: Segment, withDir: boolean): number[] {
   const base = [s.zone, s.t0, s.t1, s.p0, s.fx, s.pal, s.bri, s.scl, s.rate, s.c1, s.c2, s.mode, ...s.group];
   return withDir ? base.concat(s.dir ? [1, ...s.dir] : [0, 0, 0, 0]) : base;
@@ -60,7 +77,7 @@ export class Scheduler {
   private activeId: string | null = null;
   // `plain` for every controller; `text` (29-integer segments with the texts) for those that draw text
   // effects themselves (firmware 1.15+), when the show has any.
-  private current: { show: Show; plain: ShowUpload; text: ShowUpload | null; curve?: ShowUpload | null; t0: number; endsAt: number; scene?: boolean } | null = null;
+  private current: Current | null = null;
   /** The normal look's scene playing now (outside schedules and shows): its id and upload. */
   private normal: { id: string; upload: number } | null = null;
   private pausedId: string | null = null;      // "stop for now": this window stays off until it ends
@@ -72,7 +89,10 @@ export class Scheduler {
   private realignTimers: NodeJS.Timeout[] = [];
   private speakerStartMs = 0;                  // how long the speaker last took to start a song (learned)
 
-  constructor(private project: () => AppData, private controllers: Controllers, private streamer?: Streamer, private speakers?: Speakers) {}
+  private deviceAudio = new Set<string>();     // controllers whose own speaker is playing a show's music
+
+  constructor(private project: () => AppData, private controllers: Controllers, private streamer?: Streamer, private speakers?: Speakers,
+              private pcm?: Pcm) {}
 
   /**
    * Runs `f` when the current show (and the pause after it) is over, following any realignment; `earlyMs`
@@ -90,9 +110,11 @@ export class Scheduler {
     this.showTimer = setTimeout(wait, Math.max(left, 0));
   }
 
-  private stopMusic() {
+  /** devices: the controllers' own speakers too (not when a show starts: it tells them itself). */
+  private stopMusic(devices = true) {
     this.realignTimers.forEach(clearTimeout);
     this.realignTimers = [];
+    if (devices) this.stopDeviceAudio();
     if (!this.musicOn) return;
     this.musicOn = false;
     void this.speakers?.stop();
@@ -315,8 +337,9 @@ export class Scheduler {
     const cur = this.current;
     const back = data.controllers.filter(c => this.controllers.status.has(c.id) && !this.online.has(c.id));
     this.online = new Set(data.controllers.filter(c => this.controllers.status.has(c.id)).map(c => c.id));
-    if (!cur || !back.length || cur.endsAt - Date.now() <= 3000) return;
+    if (!cur || !back.length || cur.endsAt - Date.now() <= 3000 || cur.stream) return;   // (streamed: they get the frames anyway)
     const layout = computeLayout(data);
+    for (const [id, z] of controllerZones(layout)) if (!cur.zones?.has(id)) (cur.zones ??= new Map()).set(id, z);
     for (const c of back) {
       try {
         await this.sendGeometry(c.id, c.host, layout);
@@ -324,7 +347,12 @@ export class Scheduler {
         if (cur.scene) await request(c.host, 'POST', '/api/state', { ...this.controllers.stateBody(data.state), keepZones: true }, 3000);
         await this.load(c.id, c.host, up);
         await this.play(c.host, up.id, cur.t0, cur.scene);
-      } catch (e) { console.error(`scheduler: ${c.name}:`, e); }
+        if (!cur.scene && cur.show.audioFile && this.controllers.status.get(c.id)?.speaker) void this.deviceAudioStart(cur.show.audioFile, cur.t0, false, [c.id]);
+        console.log(`scheduler: ${c.name} joined "${cur.show.name}"`);
+      } catch (e) {
+        console.error(`scheduler: ${c.name}:`, errText(e));
+        this.online.delete(c.id);                   // try again at the next tick
+      }
     }
   }
 
@@ -455,7 +483,7 @@ export class Scheduler {
       // The same show again, already on the controllers and they can queue it: it starts exactly as the
       // last one ends (they carry on until then).
       const prev = this.current;
-      const at = prev && !prev.scene && prev.show.id === item.id && prev.endsAt > Date.now() + 200 && this.allQueue(data) ? prev.endsAt : undefined;
+      const at = prev && !prev.scene && prev.show.id === item.id && prev.endsAt > Date.now() + 200 && (prev.stream || this.allQueue(data)) ? prev.endsAt : undefined;
       await this.startShow(normaliseShow(item.show!), { at });
     }
     // The same show again next: with music, ask the speaker for the song a little early, so it is playing
@@ -464,7 +492,7 @@ export class Scheduler {
     const music = !!item.show?.audioFile && !!this.speakers?.enabled;
     const early = !item.show || following.id !== item.id ? 0
       : music ? Math.min(MUSIC_HEAD_MAX, Math.round(this.speakerStartMs * 0.8))
-      : this.allQueue(data) ? QUEUE_AHEAD_MS : 0;
+      : item.show.stream || this.allQueue(data) ? QUEUE_AHEAD_MS : 0;
     this.afterShow(() => { void this.advance(s.id); }, early);
   }
 
@@ -516,24 +544,40 @@ export class Scheduler {
       curve = { id: fnv(ints32.flat().concat(chars, curves.flat(), [32])), ints: ints32, per: 32, texts, curves };
     }
     const needs = segs.some(x => x.fx >= 200) ? [1, 8] : segs.some(x => x.fx >= 19) ? [1, 7] : withDir || segs.some(x => x.fx >= 15) ? [1, 6] : [1, 3];
+    // Streamed whole: the server draws every frame, so any firmware shows it and nothing is loaded.
+    const stream = !opts.scene && !!show.stream && !!this.streamer?.canStream;
 
     const online = data.controllers.filter(c => this.controllers.status.has(c.id));
     this.online = new Set(online.map(c => c.id));
-    const old = online.filter(c => !fwAtLeast(this.controllers.status.get(c.id)?.fw, needs[0], needs[1]));
+    const old = stream ? [] : online.filter(c => !fwAtLeast(this.controllers.status.get(c.id)?.fw, needs[0], needs[1]));
     this.message = old.length ? `${old.map(c => c.name).join(', ')} need${old.length === 1 ? 's' : ''} firmware ${needs.join('.')} or later for "${show.name}".` : null;
+    if (show.stream && !stream && !opts.scene) this.message = `${this.message ?? ''} "${show.name}" can't be streamed (the server's effects didn't load): loading it onto the controllers instead.`.trim();
     const ready = online.filter(c => !old.includes(c));
+    // Controllers with their own speaker play the music too (alongside any Home Assistant speaker).
+    const devSpeakers = !opts.scene && show.audioFile && this.pcm ? online.filter(c => this.controllers.status.get(c.id)?.speaker) : [];
+    if (devSpeakers.length) void this.pcm!.ensure(show.audioFile!).catch(() => {});      // (decoded while the show loads)
 
-    const cur = { show, plain: { id, ints, per: withDir ? 23 : 19 }, text, curve, t0: 0, endsAt: 0, scene: opts.scene };
-    const flat = curve ? ready.filter(c => !this.controllers.status.get(c.id)?.curves) : [];
+    const cur: Current = { show, plain: { id, ints, per: withDir ? 23 : 19 }, text, curve, t0: 0, endsAt: 0, scene: opts.scene, zones: controllerZones(layout), stream };
+    const flat = curve && !stream ? ready.filter(c => !this.controllers.status.get(c.id)?.curves) : [];
     if (flat.length) {
       const m = `${flat.map(c => c.name).join(', ')} play${flat.length === 1 ? 's' : ''} "${show.name}" without its brightness curves until updated.`;
       this.message = this.message ? `${this.message} ${m}` : m;
     }
-    await Promise.allSettled(ready.map(async c => {
+    // A controller that couldn't take the show (unreachable, too big, refused) is named in the status message
+    // and left out of `online`, so rejoin() tries it again every few seconds while the show plays.
+    const failed = new Map<string, string>();
+    const loads = await Promise.allSettled(ready.map(async c => {
+      if (stream) {
+        // Whatever they were playing stops (dark until the frames arrive), unless this streamed show runs on.
+        if (!this.current?.stream) await request(c.host, 'POST', '/api/show/stop?dark=1', undefined, 2000);
+        return;
+      }
       await this.sendGeometry(c.id, c.host, layout);
       await this.load(c.id, c.host, this.uploadFor(c.id, cur));
     }));
-    cur.t0 = opts.at != null && opts.at > Date.now() + 100 ? opts.at : Date.now() + LEAD_MS;
+    loads.forEach((r, i) => { if (r.status === 'rejected') failed.set(ready[i].id, `${ready[i].name}: ${errText(r.reason)}`); });
+    // (Controllers' own speakers need a moment to fetch the start of the song.)
+    cur.t0 = opts.at != null && opts.at > Date.now() + 100 ? opts.at : Date.now() + (devSpeakers.length ? DEVICE_AUDIO_LEAD_MS : LEAD_MS);
     // The music: start it, then start the lights from where the speaker says the song is.
     let song: { zero: number; url: string; asked: number } | null = null;
     if (this.speakers?.enabled && show.audioFile) {
@@ -549,14 +593,26 @@ export class Scheduler {
         this.message = this.message ? `${this.message} ${m}` : m;
         console.error('scheduler:', m);
       }
-    } else this.stopMusic();
+    } else this.stopMusic(false);
     cur.endsAt = cur.t0 + (opts.seconds ?? show.duration) * 1000;
     this.current = cur;
+    if (devSpeakers.length) {
+      const m = await this.deviceAudioStart(show.audioFile!, cur.t0, opts.at != null);
+      if (m) { this.message = this.message ? `${this.message} ${m}` : m; console.error('scheduler:', m); }
+    } else this.stopDeviceAudio();
     // Its online clips: video for everyone, text only for controllers that don't draw it themselves.
-    this.streamer?.playShow(show, cur.t0, text ? new Set(ready.filter(c => this.controllers.drawsText(c.id)).map(c => c.id)) : undefined);
-    await Promise.allSettled(ready.map(c => this.play(c.host, this.uploadFor(c.id, cur).id, cur.t0, opts.scene)));
-    console.log(opts.scene ? `scheduler: showing the scene "${show.name}" on ${ready.length} controller(s)`
-      : `scheduler: playing "${show.name}" (${Math.round(show.duration)} s) on ${ready.length} controller(s)${song ? ' with music' : ''}`);
+    if (stream) this.streamer!.streamShow(show, cur.t0);
+    else this.streamer?.playShow(show, cur.t0, text ? new Set(ready.filter(c => this.controllers.drawsText(c.id)).map(c => c.id)) : undefined);
+    const plays = await Promise.allSettled(ready.map(c => failed.has(c.id) || stream ? Promise.resolve() : this.play(c.host, this.uploadFor(c.id, cur).id, cur.t0, opts.scene)));
+    plays.forEach((r, i) => { if (r.status === 'rejected') failed.set(ready[i].id, `${ready[i].name}: ${errText(r.reason)}`); });
+    if (failed.size) {
+      const m = `Couldn't start "${show.name}" on ${[...failed.values()].join('; ')}.`;
+      this.message = this.message ? `${this.message} ${m}` : m;
+      console.error('scheduler:', m);
+      for (const id of failed.keys()) this.online.delete(id);
+    }
+    console.log(opts.scene ? `scheduler: showing the scene "${show.name}" on ${ready.length - failed.size} controller(s)`
+      : `scheduler: ${stream ? 'streaming' : 'playing'} "${show.name}" (${Math.round(show.duration)} s) on ${ready.length - failed.size} controller(s)${song ? ' with music' : ''}`);
     if (song) for (const at of REALIGN_MS) this.realignTimers.push(setTimeout(() => { void this.realign(cur, song!, ready.map(c => c.id)); }, at));
     return cur;
   }
@@ -574,6 +630,8 @@ export class Scheduler {
     console.log(`scheduler: lights moved ${Math.round(t0 - cur.t0)} ms to follow the speaker`);
     cur.t0 = t0;
     cur.endsAt = t0 + cur.show.duration * 1000;
+    if (this.deviceAudio.size && cur.show.audioFile) void this.deviceAudioStart(cur.show.audioFile, t0, false);   // they follow too
+    if (cur.stream) { this.streamer?.retime(t0); return; }
     const data = this.project();
     await Promise.allSettled(data.controllers.filter(c => ids.includes(c.id))
       .map(c => this.play(c.host, this.uploadFor(c.id, cur).id, t0, cur.scene)));
@@ -589,9 +647,22 @@ export class Scheduler {
   }
 
   /** The version of the show a controller takes: with its curves, or the texts when it draws text effects itself. */
-  private uploadFor(cid: string, cur: { plain: ShowUpload; text: ShowUpload | null; curve?: ShowUpload | null }): ShowUpload {
-    if (cur.curve && this.controllers.status.get(cid)?.curves) return cur.curve;     // (draws text too)
-    return cur.text && this.controllers.drawsText(cid) ? cur.text : cur.plain;
+  private uploadFor(cid: string, cur: Current): ShowUpload {
+    const all = cur.curve && this.controllers.status.get(cid)?.curves ? cur.curve     // (draws text too)
+      : cur.text && this.controllers.drawsText(cid) ? cur.text : cur.plain;
+    // Only the segments for its own props: a controller holds far fewer than the whole show (memory is
+    // what limits a show's size on boards without PSRAM).
+    const zones = cur.zones?.get(cid);
+    if (!zones?.size) return all;
+    const key = `${cid}|${all.per}|${all.id}`;
+    const cached = cur.per?.get(key);
+    if (cached) return cached;
+    let ints = all.ints.filter(r => zones.has(r[0]));
+    if (ints.length === all.ints.length) return all;
+    if (!ints.length) ints = all.ints.slice(0, 1);       // none of its props are in the show: one segment it ignores
+    const up: ShowUpload = { ...all, ints, id: fnv(ints.flat().concat([all.id, all.per])) };
+    (cur.per ??= new Map()).set(key, up);
+    return up;
   }
 
   /** Uploads the show's segments unless the controller already holds it. */
@@ -619,6 +690,40 @@ export class Scheduler {
     const b = Date.now();
     const start = Math.round(r.up + (t0 - (a + b) / 2));
     await request(host, 'POST', '/api/show/play', scene ? { id, start, scene: true } : { id, start }, 2000);
+  }
+
+  /**
+   * The show's music on the controllers' own speakers (`ids`, or all with one), its 0:00 at wall-clock t0.
+   * queue: after the song they're playing (a repeat sent ahead). Returns what went wrong, if anything.
+   */
+  private async deviceAudioStart(file: string, t0: number, queue: boolean, ids?: string[]): Promise<string | null> {
+    if (!this.pcm || !this.speakers) return null;
+    const data = this.project();
+    const list = data.controllers.filter(c => (ids ? ids.includes(c.id) : true) && this.controllers.status.get(c.id)?.speaker);
+    if (!list.length) return null;
+    let url: string;
+    try {
+      url = this.speakers.pcmLink(file);
+      await this.pcm.ensure(file);
+    } catch (e) { return `Speakers on the controllers: ${errText(e)}`; }
+    const r = await Promise.allSettled(list.map(async c => {
+      const a = Date.now();
+      const t = await request(c.host, 'GET', '/api/time', undefined, 2000) as { up: number };
+      const b = Date.now();
+      await request(c.host, 'POST', '/api/audio', { url, start: Math.round(t.up + (t0 - (a + b) / 2)), queue }, 2000);
+      this.deviceAudio.add(c.id);
+    }));
+    const bad = r.map((x, i) => x.status === 'rejected' ? `${list[i].name}: ${errText(x.reason)}` : '').filter(Boolean);
+    return bad.length ? `Couldn't play the music on ${bad.join('; ')}.` : null;
+  }
+
+  private stopDeviceAudio() {
+    if (!this.deviceAudio.size) return;
+    const data = this.project();
+    for (const c of data.controllers) {
+      if (this.deviceAudio.has(c.id)) request(c.host, 'POST', '/api/audio', { stop: true }, 2000).catch(() => {});
+    }
+    this.deviceAudio.clear();
   }
 
   /** Sends the LED geometry (as the app does) when the controller's copy is out of date. */

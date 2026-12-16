@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Schedules and shows: a controller that can't take or start the show (unreachable, show too big for it, refused) is now named in the status message and the log instead of silently staying dark, and during a schedule it is tried again every few seconds.
+- Shows: each controller now gets only the parts of a show for the props it has LEDs on (server and iPhone app), so much bigger shows fit on boards without PSRAM ("show too big: this controller fits … segments").
+- Shows: a new show setting, Stream every frame from the server. When the server plays the show (schedules, Home Assistant) it draws every frame itself, with the controllers' own effects, and streams it, instead of loading the show onto them: no size limit and any firmware, but the server must keep running. Shows played from the iPhone app still load onto the controllers.
+- Devices: a controller can have a speaker – an I2S amplifier such as the MAX98357A – that plays a show's music in step with its lights whenever the server plays the show (alongside any Home Assistant speaker). Set its pins and volume on the Devices tab (Set up). The server's address must be set (Settings → Firmware builds). Needs the updated controller firmware.
+
 ## 1.16.14
 
 - Show editor (website): On the lights now lets go of the lights when you leave the Shows tab or leave the editor paused for 2 minutes. Before, it could keep the controllers showing its frame, so scheduled shows didn't appear on them. The Devices tab shows when a controller is taken over by streamed frames.

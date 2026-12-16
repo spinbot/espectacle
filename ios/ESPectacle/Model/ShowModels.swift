@@ -124,6 +124,8 @@ struct Show: Codable, Identifiable, Equatable {
     var beatOffset: Double = 0      // seconds to the first beat
     var latencyMs: Double = 0       // extra delay applied to the lights (positive = lights later)
     var tracks: [ShowTrack] = [ShowTrack()]
+    /// Played by the server drawing and streaming every frame (set on the website); kept here, not used by the app.
+    var stream: Bool? = nil
 }
 
 /// Everything needed to carry the project to another device.

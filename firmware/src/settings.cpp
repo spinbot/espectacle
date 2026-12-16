@@ -66,6 +66,7 @@ static void defaults() {
 #else
   snprintf(cfg.name, sizeof(cfg.name), "Tree %s", deviceId.c_str());
 #endif
+  cfg.speaker = {false, -1, -1, -1, 60};
   cfg.nStrings = 1;
 #ifdef ESPECTACLE_LED_PIN
   cfg.strings[0].pin = validPin(ESPECTACLE_LED_PIN) ? ESPECTACLE_LED_PIN : DEFAULT_LED_PIN;
@@ -179,6 +180,12 @@ void settingsLoad() {
     if (!deserializeJson(d, f)) {
       strlcpy(cfg.name, d["name"] | cfg.name, sizeof(cfg.name));
       cfg.maxMilliamps = d["maxMilliamps"] | cfg.maxMilliamps;
+      JsonObject sp = d["speaker"].as<JsonObject>();
+      if (!sp.isNull()) {
+        int b = sp["bclk"] | -1, l = sp["lrc"] | -1, n = sp["din"] | -1;
+        if (validPin(b) && validPin(l) && validPin(n))
+          cfg.speaker = {true, (int8_t)b, (int8_t)l, (int8_t)n, (uint8_t)constrain((int)(sp["vol"] | 60), 0, 100)};
+      }
       JsonArray arr = d["strings"].as<JsonArray>();
       if (!arr.isNull()) {
         cfg.nStrings = 0;
@@ -234,6 +241,10 @@ void configSave() {
   JsonDocument d;
   d["name"] = cfg.name;
   d["maxMilliamps"] = cfg.maxMilliamps;
+  if (cfg.speaker.on) {
+    JsonObject sp = d["speaker"].to<JsonObject>();
+    sp["bclk"] = cfg.speaker.bclk; sp["lrc"] = cfg.speaker.lrc; sp["din"] = cfg.speaker.din; sp["vol"] = cfg.speaker.vol;
+  }
   JsonArray arr = d["strings"].to<JsonArray>();
   for (int i = 0; i < cfg.nStrings; i++) {
     JsonObject s = arr.add<JsonObject>();

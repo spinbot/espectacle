@@ -27,7 +27,16 @@ let boards: { ok: boolean; reason?: string; boards: { id: string; label: string 
 let form = { board: '', name: '', pin: '16', leds: '50' };
 
 // Setting up one controller (name, LED strings, current limit): the draft being edited.
-interface Draft { name: string; strings: { pin: number; count: number; order: string; off: [number, number][]; offText: string; offBad?: boolean; khz: number }[]; amps: number }
+interface Draft {
+  name: string; strings: { pin: number; count: number; order: string; off: [number, number][]; offText: string; offBad?: boolean; khz: number }[]; amps: number;
+  speaker: { on: boolean; bclk: number; lrc: number; din: number; vol: number };
+}
+type SpeakerInfo = { bclk: number; lrc: number; din: number; vol: number; ready?: boolean; playing?: boolean };
+/** The speaker as the controller reports it (off: none set up). */
+const speakerOf = (i: Record<string, any> | null) => {
+  const s = i?.speaker as SpeakerInfo | undefined;
+  return s ? { on: true, bclk: s.bclk, lrc: s.lrc, din: s.din, vol: s.vol } : { on: false, bclk: 5, lrc: 6, din: 7, vol: 60 };
+};
 
 /** Bit speeds to offer (kHz). */
 const SPEEDS: [number, string][] = [[800, '800 kHz (normal)'], [700, '700 kHz'], [650, '650 kHz (some curtain lights)'], [400, '400 kHz (old WS2811)']];
@@ -106,7 +115,7 @@ export function renderDevices(box: HTMLElement) {
     hostInput.onkeydown = e => { if (e.key === 'Enter') void addByHost(); };
     box.querySelectorAll<HTMLButtonElement>('[data-setup]').forEach(b => b.onclick = () => {
       const d = devices.find(x => x.id === b.dataset.setup)!;
-      editing = { id: d.id, saving: false, message: '', draft: { name: d.name, strings: d.strings.map(s => ({ ...s, order: s.order ?? 'GRB', off: s.off ?? [], offText: formatOff(s.off), khz: s.khz ?? 800 })), amps: (d.maxMilliamps ?? 0) / 1000 } };
+      editing = { id: d.id, saving: false, message: '', draft: { name: d.name, strings: d.strings.map(s => ({ ...s, order: s.order ?? 'GRB', off: s.off ?? [], offText: formatOff(s.off), khz: s.khz ?? 800 })), amps: (d.maxMilliamps ?? 0) / 1000, speaker: speakerOf(d.info) } };
       redraw();
     });
     wireSetup(devices);
@@ -158,6 +167,7 @@ export function renderDevices(box: HTMLElement) {
           <span>${d.leds} LEDs on ${d.strings.length} string${d.strings.length === 1 ? '' : 's'} (GPIO ${d.strings.map(s => s.pin).join(', ')})</span>
           ${d.online ? `<span>WiFi ${i.ap ? 'setup hotspot' : `${esc(i.ssid ?? '')} ${i.rssi ?? ''} dBm`}</span><span>Up ${uptime(i.up ?? 0)}</span>` : '<span>Not responding</span>'}
           ${i.playing ? '<span>Playing a show</span>' : ''}
+          ${i.speaker ? `<span>Speaker on GPIO ${i.speaker.bclk}, ${i.speaker.lrc}, ${i.speaker.din}${i.speaker.playing ? ' · playing' : ''}</span>` : ''}
           ${d.online && i.ddp ? '<span class="warn" title="Frames sent to it (the show editor\'s On the lights, or xLights) take it over completely; it goes back to its shows and look 2.5 s after they stop.">Taken over by streamed frames</span>' : ''}
         </div>
         ${u && (u.state === 'uploading' || u.state === 'restarting')
@@ -274,6 +284,14 @@ export function renderDevices(box: HTMLElement) {
       <div class="srows">${rows}</div>
       ${offNote}${khzNote}
       ${dr.strings.length < 4 ? '<button data-s-add class="secondary">+ String</button>' : ''}
+      ${i.audio ? `<div class="strings-head"><span>Speaker</span><span class="sub">${i.speaker ? (i.speaker.ready ? (i.speaker.playing ? 'playing' : 'ready') : '<span class="warn">not starting: check the pins</span>') : ''}</span></div>
+      <label class="check"><input type="checkbox" data-sp="on" ${dr.speaker.on ? 'checked' : ''}> An I2S amplifier (MAX98357A) plays the shows' music</label>
+      ${dr.speaker.on ? `<div class="srow">
+        ${(['bclk', 'lrc', 'din'] as const).map(k => `<label class="field">${{ bclk: 'BCLK', lrc: 'LRC', din: 'DIN' }[k]} <select data-sp="${k}">${pins.map(p => `<option value="${p}" ${p === dr.speaker[k] ? 'selected' : ''}>${p}</option>`).join('')}</select></label>`).join('')}
+        <label class="field">Volume <input data-sp="vol" type="range" min="0" max="100" value="${dr.speaker.vol}"></label></div>
+      <p class="sub">Wire the board's BCLK, LRC and DIN to these GPIOs, VIN to 5 V and GND to ground. It plays a show's music whenever the
+        server plays the show (schedules, Home Assistant), in step with this controller's lights, alongside any Home Assistant speaker.
+        The server's address (Settings → Firmware builds) must be set so it can fetch the music.</p>` : ''}` : ''}
       <label class="field">Current limit in amps (0 = off) <input data-s="amps" type="number" min="0" max="60" step="0.25" inputmode="decimal" value="${dr.amps}"></label>
       <p class="sub">The controller dims everything to stay under this estimate. Set it a little below what its power supply gives.</p>
       <p class="hint warn-text" data-s-why></p>
@@ -301,10 +319,14 @@ export function renderDevices(box: HTMLElement) {
       const pins = dr.strings.map(s => s.pin);
       const plain = (ss: { pin: number; count: number; order: string; off?: [number, number][]; khz?: number }[]) =>
         ss.map(s => ({ pin: s.pin, count: s.count, order: s.order ?? 'GRB', off: s.off ?? [], khz: s.khz ?? 800 }));
-      const same = JSON.stringify({ n: dr.name, s: plain(dr.strings), a: dr.amps }) === JSON.stringify({ n: d.name, s: plain(d.strings), a: (d.maxMilliamps ?? 0) / 1000 });
+      const spk = (x: Draft['speaker']) => x.on ? [x.bclk, x.lrc, x.din, x.vol] : null;
+      const same = JSON.stringify({ n: dr.name, s: plain(dr.strings), a: dr.amps, p: spk(dr.speaker) }) === JSON.stringify({ n: d.name, s: plain(d.strings), a: (d.maxMilliamps ?? 0) / 1000, p: spk(speakerOf(d.info)) });
+      const sp = dr.speaker, spPins = sp.on ? [sp.bclk, sp.lrc, sp.din] : [];
       card.querySelector('[data-s-total]')!.textContent = `${total} of ${max} LEDs`;
       return !dr.name.trim() ? 'Give the controller a name.'
         : new Set(pins).size !== pins.length ? 'Two strings use the same GPIO pin; each needs its own.'
+        : new Set(spPins).size !== spPins.length ? 'The speaker needs three different GPIO pins.'
+        : spPins.some(p => pins.includes(p)) ? 'A speaker pin is also an LED string\'s pin.'
         : dr.strings.some(s => !(s.count >= 1)) ? 'Each string needs at least 1 LED.'
         : dr.strings.some(s => s.offBad) ? 'Write the LEDs to keep off like 1-30, 100-120 (numbered from 1, within the string).'
         : dr.strings.some(s => s.off.length > 8) ? 'At most 8 runs of LEDs that are always off per string.'
@@ -338,6 +360,22 @@ export function renderDevices(box: HTMLElement) {
         check();
       };
     });
+    card.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[data-sp]').forEach(inp => {
+      inp.oninput = inp.onchange = () => {
+        const f = inp.dataset.sp as 'on' | 'bclk' | 'lrc' | 'din' | 'vol';
+        if (f === 'on') {
+          const sp = e.draft.speaker;
+          sp.on = (inp as HTMLInputElement).checked;
+          // Pins it can use: valid on this board and not an LED string's.
+          const free = ((d.info?.pins as number[] | undefined) ?? S2_PINS).filter(p => !e.draft.strings.some(s => s.pin === p));
+          if (sp.on && ![sp.bclk, sp.lrc, sp.din].every(p => free.includes(p)) && free.length >= 3) [sp.bclk, sp.lrc, sp.din] = free.slice(0, 3);
+          redraw();
+          return;
+        }
+        e.draft.speaker[f] = Math.round(Number(inp.value));
+        check();
+      };
+    });
     card.querySelectorAll<HTMLButtonElement>('[data-s-del]').forEach(b => b.onclick = () => {
       e.draft.strings.splice(Number(b.closest<HTMLElement>('.srow')!.dataset.k), 1); redraw();
     });
@@ -358,7 +396,8 @@ export function renderDevices(box: HTMLElement) {
       try {
         await api(`/api/devices/${encodeURIComponent(d.id)}/config`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ name: e.draft.name.trim(), maxMilliamps: Math.round(e.draft.amps * 1000),
-            strings: e.draft.strings.map(s => ({ pin: s.pin, count: s.count, order: s.order, off: s.off, khz: s.khz })) }) });
+            strings: e.draft.strings.map(s => ({ pin: s.pin, count: s.count, order: s.order, off: s.off, khz: s.khz })),
+            ...(d.info?.audio ? { speaker: e.draft.speaker.on ? { bclk: e.draft.speaker.bclk, lrc: e.draft.speaker.lrc, din: e.draft.speaker.din, vol: e.draft.speaker.vol } : false } : {}) }) });
         editing = null;
         void refresh();
       } catch (err) { e.saving = false; e.message = `Couldn't save: ${(err as Error).message}`; redraw(); }

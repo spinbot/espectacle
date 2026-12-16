@@ -488,7 +488,13 @@ export class ShowEditor {
       <label class="field">First beat (s) <input id="s-off" type="number" step="0.01" value="${s.beatOffset.toFixed(2)}"></label></div>
       <div class="row"><button id="s-half">Half</button><button id="s-double">Double</button><button id="s-detect" ${this.analysedBpm?.bpm ? '' : 'disabled'}>Detect</button><button id="s-here">Beat at playhead</button></div>
       <label class="slider">Lights delay: <span id="s-latv">${Math.round(s.latencyMs)}</span> ms <input id="s-lat" type="range" min="-500" max="500" step="10" value="${s.latencyMs}"></label>
-      <p class="hint">Lights delay is used when the show plays on the real lights from the app.</p>`;
+      <p class="hint">Lights delay is used when the show plays on the real lights from the app.</p>
+      <h2>Playing</h2>
+      <label class="check"><input id="s-stream" type="checkbox" ${s.stream ? 'checked' : ''}> Stream every frame from the server</label>
+      <p class="hint">When the server plays it (schedules, Home Assistant), it draws every frame itself and streams it to the
+        controllers, like “On the lights”, instead of loading the show onto them. No limit on the show's size and the same
+        on every controller's firmware, but it needs the server running and a steady WiFi for the whole show. Videos play
+        either way.</p>`;
     const edit = (f: () => void, re = false) => { f(); this.changed(); this.timeline.draw(); if (re) this.renderInspector(this.timeline.selection); };
     $<HTMLInputElement>('#s-name', box).onchange = e => edit(() => { s.name = (e.target as HTMLInputElement).value || 'Show'; });
     const file = $<HTMLInputElement>('#s-file', box);
@@ -505,6 +511,7 @@ export class ShowEditor {
       const t = this.timeline.position;
       s.beatOffset = s.bpm ? t % (60 / s.bpm) : t;
     }, true);
+    $<HTMLInputElement>('#s-stream', box).onchange = e => edit(() => { s.stream = (e.target as HTMLInputElement).checked; });
     const lat = $<HTMLInputElement>('#s-lat', box);
     lat.oninput = () => { $('#s-latv', box).textContent = lat.value; };
     lat.onchange = () => edit(() => { s.latencyMs = Number(lat.value); });

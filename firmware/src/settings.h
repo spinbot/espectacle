@@ -1,6 +1,7 @@
 // ESPectacle - shared types and persistent settings
 #pragma once
 #include <Arduino.h>
+#include "audio.h"
 
 #define FW_VERSION   "1.16.14"
 #define MAX_STRINGS  4
@@ -36,6 +37,7 @@ struct Config {
   uint8_t   nStrings;
   StringCfg strings[MAX_STRINGS];
   uint16_t  maxMilliamps;   // 0 = no limit
+  SpeakerCfg speaker;       // an I2S amplifier (MAX98357A) playing shows' music; off unless set
 };
 
 #define STATE_TEXT_BYTES 257          // 64 characters of UTF-8 (TEXT_MAX in effects.h)
