@@ -3,7 +3,8 @@
 import { dirPicker } from './dirpicker.js';
 import { mediaPicker } from './mediapicker.js';
 import { toLocalInput, fromLocalInput } from './dates.js';
-import { EFFECTS, ALL_EFFECTS, PALETTES, fxInfo } from '../../shared/catalog.js';
+import { EFFECTS, ALL_EFFECTS, PALETTES, fxInfo, FX_FACE, faceDefaults } from '../../shared/catalog.js';
+import { faceFields } from './facefields.js';
 import { textFromParts, textParts } from '../../shared/online.js';
 
 /** The fields a clip or a scene track's look has. */
@@ -41,7 +42,7 @@ export function lookFields(box: HTMLElement, c: LookLike,
       ${e.usesColor2 || custom ? `<label>Colour 2 <input id="c-c2" type="color" value="${hex(c.c2)}"></label>` : ''}
     </div>
     <label class="slider">Brightness <input id="c-bri" type="range" min="0" max="255" value="${c.bri}"></label>
-    ${e.scaleLabel ? `<label class="slider">${e.scaleLabel} <input id="c-scl" type="range" min="0" max="255" value="${c.scl}"></label>` : ''}
+    ${e.face ? '<div id="c-face"></div>' : e.scaleLabel ? `<label class="slider">${e.scaleLabel} <input id="c-scl" type="range" min="0" max="255" value="${c.scl}"></label>` : ''}
     ${e.usesTarget ? `<label class="field">While counting <input id="c-during" maxlength="64" value="${esc(tp.during)}" placeholder="24 DAYS - or e.g. %d days until Christmas!"></label>
       <p class="hint">%d days · %D “24 days” (the clock on the last day) · %h, %m, %s hours, minutes, seconds · %t 05:12:09</p>` : ''}
     ${e.usesText ? `<label class="field">${e.usesTarget ? 'When it gets there, show' : 'Text'} <input id="c-text" maxlength="64" value="${esc(tp.after)}" placeholder="${e.usesTarget ? 'MERRY CHRISTMAS' : 'Merry Christmas'}"></label>
@@ -59,6 +60,7 @@ export function lookFields(box: HTMLElement, c: LookLike,
     const nf = Number(b.dataset.fx);
     // A direction of travel and a camera view mean different things: start afresh when switching.
     if (!!fxInfo(c.fx)?.usesView !== !!fxInfo(nf)?.usesView) { c.dirYaw = null; c.dirPitch = null; }
+    if (nf === FX_FACE && c.fx !== FX_FACE) faceDefaults(c);
     c.fx = nf;
   }, true));
   box.querySelectorAll<HTMLButtonElement>('[data-pal]').forEach(b => b.onclick = () => edit(() => { c.pal = Number(b.dataset.pal); }, true));
@@ -86,6 +88,8 @@ export function lookFields(box: HTMLElement, c: LookLike,
   if (fontIn) fontIn.onchange = textChanged;
   const targetIn = box.querySelector<HTMLInputElement>('#c-target');
   if (targetIn) targetIn.onchange = () => edit(() => { c.target = fromLocalInput(targetIn.value); });
+  const faceBox = box.querySelector<HTMLElement>('#c-face');
+  if (faceBox) faceFields(faceBox, c.scl, v => edit(() => { c.scl = v; }));
   const mediaBox = box.querySelector<HTMLElement>('#c-media');
   if (mediaBox) mediaPicker(mediaBox, c.media, name => edit(() => { c.media = name; }),
     { from: c.mediaFrom ?? null, to: c.mediaTo ?? null, set: (a, b) => edit(() => { c.mediaFrom = a; c.mediaTo = b; }) });

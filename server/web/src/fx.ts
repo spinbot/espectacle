@@ -23,7 +23,7 @@ interface FxExports {
   set_wall(ms: number): void;
 }
 
-const ZONE_INTS = 26;
+const ZONE_INTS = 27;
 const NO_BOX = [1, 0, 1, 0];
 const utf8 = new TextEncoder();
 
@@ -46,6 +46,7 @@ export interface ZoneFrame {
   mode: number; group: number[]; ms: number;
   dir?: number[] | null;   // direction of travel, 4096 == 1 (null: the effect's default)
   text?: FxText | null;
+  mouth?: number;          // Face: 0 = the expression's mouth, else 1 + a mouth shape (a show's mouth track)
 }
 
 export interface FxParams {
@@ -122,7 +123,7 @@ export class Effects {
       const d = z.dir, t = z.text;
       ints.set([1, z.fx, z.pal, z.bri, z.scl, z.rate, z.c1 | 0, z.c2 | 0, z.mode, ...z.group.slice(0, 7),
                 d ? 1 : 0, d ? d[0] : 0, d ? d[1] : 0, d ? d[2] : 0,
-                t ? slot.get(t.text) ?? 0 : 0, ...(t?.box ?? NO_BOX), t?.target ?? 0], z.zone * ZONE_INTS);
+                t ? slot.get(t.text) ?? 0 : 0, ...(t?.box ?? NO_BOX), t?.target ?? 0, z.mouth ?? 0], z.zone * ZONE_INTS);
       ms[z.zone] = z.ms;
     }
   }

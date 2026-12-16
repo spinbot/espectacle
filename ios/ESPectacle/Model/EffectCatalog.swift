@@ -49,6 +49,10 @@ struct LightEffect: Identifiable {
         LightEffect(id: 22, name: "Tunnel", symbol: "circle.dotted.circle", scaleLabel: "Rings", usesView: true),
         LightEffect(id: 23, name: "Checker", symbol: "checkerboard.rectangle", usesPalette: false, usesColor1: true, usesColor2: true,
                     scaleLabel: "Square size", usesView: true),
+        // A face on each prop (updated firmware): Expression = Neutral, Happy, Sad, Surprised, Angry, Wink, Sleepy,
+        // Singing in steps of 32 (+16: outline only); set on the website
+        LightEffect(id: 24, name: "Face", symbol: "face.smiling", usesPalette: false, usesColor1: true, usesColor2: true,
+                    scaleLabel: "Expression", usesView: true),
         // Ids 200+: Video is drawn by the ESPectacle server (needs server sync) and streamed to the lights;
         // Marquee and Countdown are drawn by the controllers on firmware 1.15+ (streamed to older firmware)
         LightEffect(id: 200, name: "Marquee", symbol: "textformat", scaleLabel: "Text size", usesView: true,

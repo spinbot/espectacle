@@ -368,6 +368,111 @@ static const int16_t DIRS[][3] = {
   {0, 2896, 2896}, {0, -2896, 2896}, {2896, 0, 2896}, {-2896, 0, 2896},
 };
 
+// ---------- Face (FX_FACE) ----------
+// A face drawn in the picture seen from the camera, fitted to each prop (a 20 x 20 panel shows it whole):
+// colour 1 the face, colour 2 the eyes, brows and mouth (black: those LEDs stay dark, cut out of the face).
+// scale = expression * 32 (+ 16: an outline instead of a filled face). Edges are anti-aliased over about one
+// LED of a 20 x 20 panel. Units: the prop spans -2048..2048.
+enum { FACE_NEUTRAL, FACE_HAPPY, FACE_SAD, FACE_SURPRISED, FACE_ANGRY, FACE_WINK, FACE_SLEEPY, FACE_SINGING };
+// Mouth shapes (visemes): half width, open height, smile (corners up +, down -).
+struct MouthShape { int16_t w, h, k; };
+static const MouthShape MOUTHS[] = {
+  {560, 0, 0},     // 0 rest
+  {500, 0, 0},     // 1 m/b/p: pressed
+  {620, 820, 80},  // 2 ah (a, i)
+  {760, 420, 100}, // 3 ee
+  {420, 680, 0},   // 4 oh
+  {300, 420, 0},   // 5 oo
+  {580, 300, 0},   // 6 f/v
+  {580, 600, 60},  // 7 l
+  {340, 480, 0},   // 8 w/q
+  {760, 560, 300}, // 9 open smile (happy)
+  {600, 0, -330},  // 10 frown (sad)
+  {520, 0, -150},  // 11 grim (angry)
+  {660, 0, 300},   // 12 closed smile (wink)
+  {300, 300, 0},   // 13 small (sleepy)
+};
+#define FACE_MOUTH_COUNT 14
+static const uint8_t FACE_DEFAULT_MOUTH[8] = {0, 9, 10, 4, 11, 12, 13, 2};
+static const int32_t FACE_E = 150;         // edge softness (under one LED of a 20 x 20 panel)
+static const int32_t FACE_T = 300;         // line thickness (about one and a half LEDs)
+
+static inline uint8_t covFrom(int32_t inside) {      // signed distance inside an edge -> 0..255
+  int32_t v = inside * 256 / FACE_E + 128;
+  return (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v);
+}
+static uint8_t ellipseCov(int32_t dx, int32_t dy, int32_t rx, int32_t ry) {
+  if (rx < 1) rx = 1;
+  if (ry < 1) ry = 1;
+  int32_t nx = clampAbs(dx * 1024 / rx, 16000), ny = clampAbs(dy * 1024 / ry, 16000);
+  int32_t r = (int32_t)isqrt32((uint32_t)(nx * nx) + (uint32_t)(ny * ny));
+  return covFrom((1024 - r) * (rx < ry ? rx : ry) / 1024);
+}
+// A line along y = yc(x) for |x| <= w (thickness FACE_T), as coverage.
+static uint8_t lineCov(int32_t x, int32_t d, int32_t w) {
+  int32_t ad = d < 0 ? -d : d, ax = x < 0 ? -x : x;
+  uint8_t a = covFrom(FACE_T / 2 - ad), b = covFrom(w - ax);
+  return (uint8_t)((uint32_t)a * b / 255);
+}
+static inline uint8_t maxc(uint8_t a, uint8_t b) { return a > b ? a : b; }
+
+static uint32_t facePixel(const FxCtx &c, int32_t a, int32_t b) {
+  const uint8_t ex = c.faceExpr;
+  const int32_t R = 1900;
+  int32_t d = (int32_t)isqrt32((uint32_t)(a * a) + (uint32_t)(b * b));
+  uint8_t face = c.faceOutline ? (uint8_t)((uint32_t)covFrom(FACE_T - (d > R - FACE_T ? d - (R - FACE_T) : (R - FACE_T) - d)) ) : covFrom(R - d);
+  if (d > R + FACE_E) return 0;
+  uint8_t feat = 0, cheek = 0;
+  // Eyes (and brows).
+  for (int side = -1; side <= 1; side += 2) {
+    int32_t ex0 = side * 720, ey0 = 450, dx = a - ex0, dy = b - ey0;
+    if (dx < -800 || dx > 800) continue;
+    bool closed = c.faceBlink && ex != FACE_SLEEPY && ex != FACE_HAPPY;
+    if (ex == FACE_WINK && side > 0) closed = true;
+    if (ex == FACE_HAPPY || (ex == FACE_WINK && side > 0)) {
+      // smiling eye: an arch
+      int32_t t = clampAbs(dx * 1024 / 340, 1024);
+      int32_t yc = 380 * (1024 - (t * t >> 10)) >> 10;
+      feat = maxc(feat, lineCov(dx, dy + 120 - yc, 340));
+    } else if (closed || ex == FACE_SLEEPY) {
+      feat = maxc(feat, lineCov(dx, dy + (ex == FACE_SLEEPY ? 150 : 0), 330));
+    } else {
+      int32_t rx = ex == FACE_SURPRISED ? 380 : 320, ry = ex == FACE_SURPRISED ? 560 : 440;
+      feat = maxc(feat, ellipseCov(dx, dy, rx, ry));
+    }
+    // Brows: angry (inner ends down), sad (inner ends up), surprised (raised).
+    if (ex == FACE_ANGRY || ex == FACE_SAD || ex == FACE_SURPRISED) {
+      int32_t u = dx * side;                         // outwards from the middle of the face
+      int32_t tu = clampAbs(u * 1024 / 380, 1024);
+      int32_t by = ex == FACE_SURPRISED ? 1130 + (120 * (1024 - (tu * tu >> 10)) >> 10)
+                 : 1030 + (ex == FACE_ANGRY ? u * 50 / 100 : -u * 50 / 100);
+      feat = maxc(feat, lineCov(u, b - by, 380));
+    }
+    // Rosy cheeks when smiling (a filled face only).
+    if (!c.faceOutline && (ex == FACE_HAPPY || ex == FACE_WINK || ex == FACE_SINGING))
+      cheek = maxc(cheek, ellipseCov(a - side * 1180, b + 300, 260, 200));
+  }
+  // Mouth.
+  {
+    const MouthShape &m = MOUTHS[c.faceMouth < FACE_MOUTH_COUNT ? c.faceMouth : 0];
+    int32_t x = a, w = m.w;
+    if (x > -w - FACE_E && x < w + FACE_E) {
+      int32_t t = clampAbs(x * 1024 / w, 1024);
+      int32_t yc = -780 + (m.k * (t * t >> 10) >> 10);
+      if (m.h < 150) feat = maxc(feat, lineCov(x, b - yc, w));
+      else feat = maxc(feat, ellipseCov(x, b - yc, w, m.h / 2));
+    }
+  }
+  uint32_t fc = c.c1, ff = c.c2;
+  if (c.faceOutline && !(ff & 0xFFFFFF)) ff = fc;      // an outline face with black features: draw them in its colour
+  uint32_t col = c.faceOutline ? 0 : dim(fc, face);
+  if (c.faceOutline && face) col = dim(fc, face);
+  if (cheek) col = mix(col, mix(fc, 0xFF3050, 150), (uint8_t)((uint32_t)cheek * face / 255 * 3 / 5));
+  if (feat) col = c.faceOutline ? addc(col, dim(ff, feat)) : mix(col, dim(ff, face), feat);
+  return col;
+}
+
+
 void fxPrepare(FxCtx &c, const FxParams &p, uint64_t ms) {
   // 64-bit product so every controller computes the identical phase from the
   // same time, then truncate: every effect is periodic in 2^16 of phase.
@@ -434,6 +539,18 @@ void fxPrepare(FxCtx &c, const FxParams &p, uint64_t ms) {
   for (int k = 0; k < 1 + p.scl / 64; k++) v = (v * v) >> 8;
   c.flash = dim(palColor(c.pal, (uint8_t)(pass * 40U)), (uint8_t)v);
 
+  // Face: its expression from the scale, a blink every few seconds, the mouth (singing: a new shape every cycle).
+  if (p.fx == FX_FACE) {
+    c.faceExpr = p.scl >> 5;
+    c.faceOutline = (p.scl >> 4) & 1;
+    c.faceBlink = (ms % 4100) >= 3960;          // (not at the very start)
+    if (c.faceExpr == FACE_SINGING) {
+      static const uint8_t TALK[] = {2, 3, 4, 0, 7, 5, 2, 8, 1, 3, 2, 6};
+      c.faceMouth = TALK[hash32(pass * 2654435761U + 5) % sizeof(TALK)];
+    } else c.faceMouth = FACE_DEFAULT_MOUTH[c.faceExpr & 7];
+    if (p.mouth && p.mouth <= FACE_MOUTH_COUNT) c.faceMouth = p.mouth - 1;   // a show's mouth track
+  }
+
   // Text: its letters, how far it has scrolled (24 columns, about 4 letters, per cycle), and its box.
   if (fxIsText(p.fx) && p.tx && p.tx->text) {
     char buf[TEXT_MAX * 4 + 1];
@@ -451,6 +568,7 @@ void fxPrepare(FxCtx &c, const FxParams &p, uint64_t ms) {
     else c.needBox = 1;
   }
 }
+
 
 uint32_t fxPixel(const FxCtx &c, const Geo &src, uint32_t gi) {
   Geo g = src;
@@ -667,6 +785,16 @@ uint32_t fxPixel(const FxCtx &c, const Geo &src, uint32_t gi) {
       uint16_t ang = iatan2(b, a);
       uint16_t v = (uint16_t)(r * (1 + scl / 32) * 12 - ph);
       return dim(palColor(c.pal, (uint8_t)((v >> 8) + (ang >> 11))), (uint8_t)(40 + (pulse8(v) * 215 >> 8)));
+    }
+    case FX_FACE: { // Face: fitted to each prop on its own unless the track treats props as one
+      Geo f = g;
+      if (c.frameMode == FRAME_YARD) {
+        if (src.zone >= OTHER_ZONE) return 0;
+        fitXYZ(f, src, zoneFrames[src.zone < MAX_ZONES ? src.zone : 0]);
+      }
+      int32_t a = clamp16((f.x * c.rx + f.y * c.ry + f.z * c.rz) >> 12);
+      int32_t b = clamp16((f.x * c.qx + f.y * c.qy + f.z * c.qz) >> 12);
+      return facePixel(c, a, b);
     }
     case 23: { // Checker: two colours in a checkerboard drifting diagonally
       int32_t a = clamp16((g.x * c.rx + g.y * c.ry + g.z * c.rz) >> 12);

@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Face mouth track: Fill from the lyrics – add the song's lyrics in Show settings → Lyrics (Find lyrics looks them up on lrclib.net, with line times for many songs, or paste them) and the words are spelled out as mouth shapes on the notes sung in each line. A timing setting moves them if they're early or late.
+- Face mouth track: Fill from the music – the mouth opens and closes with the singing over the clip (louder opens wider; bright sounds pick ee/ah, dark ones oh/oo), with a sensitivity setting. No lyrics needed.
+- Show editor: a mouth track for Face clips – put mouth shapes (rest, m/b/p, ah, ee, oh, oo, f/v, l, w/q) on the clip at the playhead with buttons, or type them with the keyboard while the show plays; drag or double-click the ticks on the timeline to move or delete them. Needs the updated controller firmware (older firmware sings without it).
+- New Face effect: a face on each prop (made for 20 x 20 panels) with expressions – neutral, happy, sad, surprised, angry, wink, sleepy and singing (the mouth changes every cycle, so it sings to the beat in a show). Colour 1 is the face, colour 2 the eyes and mouth; or an outline only. It blinks now and then. In looks, props' own looks, scenes and shows. Needs the updated controller firmware.
+
 ## 1.16.18
 
 - Shows: a Music volume per show (Show settings), 0–200%, for its song on Home Assistant speakers, controllers' speakers and in the editor; over 100% boosts a quiet song, with a limiter so it doesn't distort.

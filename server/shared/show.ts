@@ -21,6 +21,25 @@ export interface ShowClip {
   mediaTo?: number | null;
   target?: number | null;   //   countdown to (ms); null = next Christmas
   curve?: ClipCurve | null; // brightness over the clip (or each cycle); null = steady
+  /** Face: the mouth over the clip, [seconds from its start, mouth shape (MOUTH_SHAPES)], in time order. */
+  mouth?: [number, number][] | null;
+}
+
+/** The Face's mouth shapes, in the firmware's order (effects.cpp MOUTHS), with the key that types each. */
+export const MOUTH_SHAPES: { name: string; key: string }[] = [
+  { name: 'Rest', key: 'r' }, { name: 'M B P', key: 'm' }, { name: 'Ah', key: 'a' }, { name: 'Ee', key: 'e' },
+  { name: 'Oh', key: 'o' }, { name: 'Oo', key: 'u' }, { name: 'F V', key: 'f' }, { name: 'L', key: 'l' }, { name: 'W Q', key: 'w' },
+];
+
+/** A mouth track's shape at `ms` from its clip's start: 0 = none yet (the expression's), else 1 + the shape. */
+export function mouthAt(keys: [number, number][] | null | undefined, ms: number): number {
+  if (!keys?.length || ms < 0) return 0;
+  let lo = 0, hi = keys.length - 1, found = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (keys[mid][0] <= ms) { found = mid; lo = mid + 1; } else hi = mid - 1;
+  }
+  return found < 0 ? 0 : keys[found][1] + 1;
 }
 
 /**
@@ -96,6 +115,9 @@ export interface Show {
   trimEnd?: number | null;
   /** The music's volume, % (100: as it is; up to 200 boosts a quiet song). */
   volume?: number | null;
+  /** The song's lyrics (LRC with times, or plain lines), for Face mouths; offset: seconds to move their times by. */
+  lyrics?: string | null;
+  lyricsOffset?: number | null;
 }
 
 /** A show's music volume as a gain (1 = as it is). */
@@ -148,7 +170,7 @@ export function normaliseShow(s: Partial<Show> & { id: UUID }): Show {
   return {
     id: s.id, name: s.name ?? 'Show', audioFile: s.audioFile ?? null, audioName: s.audioName ?? null,
     duration: s.duration ?? 60, bpm: s.bpm ?? null, beatOffset: s.beatOffset ?? 0, latencyMs: s.latencyMs ?? 0,
-    stream: s.stream ?? false, trimStart: s.trimStart ?? null, trimEnd: s.trimEnd ?? null, volume: s.volume ?? null,
+    stream: s.stream ?? false, trimStart: s.trimStart ?? null, trimEnd: s.trimEnd ?? null, volume: s.volume ?? null, lyrics: s.lyrics ?? null, lyricsOffset: s.lyricsOffset ?? null,
     tracks: (s.tracks ?? []).map(t => ({
       id: t.id ?? uuid(), targets: t.targets ?? [], together: t.together ?? false, muted: t.muted ?? false,
       clips: (t.clips ?? []).map(c => ({ ...newClip(c.start ?? 0, c.duration ?? 1), ...c })),
@@ -173,6 +195,8 @@ export interface Segment {
   mediaFrom?: number | null;
   mediaTo?: number | null;
   target?: number | null;
+  /** Face mouth track: [ms from p0, shape], in time order. */
+  mouth?: [number, number][] | null;
   /** Brightness curve: mode 1 once over `span` ms from p0, 2 again every `span` ms. */
   curve?: { points: [number, number][]; mode: 1 | 2; span: number } | null;
 }
@@ -241,6 +265,7 @@ export function compileShow(show: Show, plants: Plant[], zoneOf: (i: number) => 
         rate: rateForCycle(clipCycle(c, show.bpm)), c1: c.c1, c2: c.c2,
         mode: win.track.together ? 2 : 1, group: win.track.together ? frames.get(win.track.id) ?? UNIT : UNIT,
         dir: clipDir(c), curve: segCurve(c, show.bpm),
+        ...(c.fx === 24 && c.mouth?.length ? { mouth: c.mouth.map(([t, v]) => [ms(t), v] as [number, number]).sort((x, y) => x[0] - y[0]) } : {}),
         ...(isOnlineFx(c.fx) ? { text: c.text ?? null, media: c.media ?? null, target: c.target ?? null,
           ...(c.media && (c.mediaFrom != null || c.mediaTo != null) ? { mediaFrom: c.mediaFrom ?? null, mediaTo: c.mediaTo ?? null } : {}) } : {}),
       };
@@ -248,7 +273,7 @@ export function compileShow(show: Show, plants: Plant[], zoneOf: (i: number) => 
       if (last && last.zone === zone && last.t1 === a && last.p0 === seg.p0 && last.fx === seg.fx && last.pal === seg.pal &&
           last.bri === seg.bri && last.scl === seg.scl && last.rate === seg.rate && last.c1 === seg.c1 && last.c2 === seg.c2 &&
           last.mode === seg.mode && last.group.join() === seg.group.join() && String(last.dir) === String(seg.dir) &&
-          JSON.stringify(last.curve) === JSON.stringify(seg.curve) &&
+          JSON.stringify(last.curve) === JSON.stringify(seg.curve) && JSON.stringify(last.mouth) === JSON.stringify(seg.mouth) &&
           last.text === seg.text && last.media === seg.media && last.target === seg.target &&
           last.mediaFrom === seg.mediaFrom && last.mediaTo === seg.mediaTo) {
         last.t1 = b;

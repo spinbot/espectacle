@@ -93,8 +93,9 @@ void render(int n, int fx, int pal, int bri, int scl, int rate, uint32_t c1, uin
 // ---------- shows: every zone (plant) gets its own effect, as leds.cpp renderFrame does ----------
 // Per zone, 26 ints: active, fx, pal, bri, scl, rate, c1, c2, mode, group frame (7 values), hasDir, dx, dy, dz,
 // then text (1 + slot in texts, 0: none), box (4 values; a0 > a1: measured), countdown target (wall-clock s);
+// then the Face's mouth (0: the expression's, else 1 + a mouth shape);
 // plus the zone's effect clock in ms (time since its clip's phase zero).
-#define ZONE_INTS 26
+#define ZONE_INTS 27
 static int32_t zoneIn[MAX_ZONES * ZONE_INTS];
 static double  zoneMs[MAX_ZONES];
 static FxCtx   zoneCtx[MAX_ZONES];
@@ -111,7 +112,7 @@ void render_zones(int n, int base) {
     zoneCtx[z].dark = true;
     if (!v[0]) continue;
     FxParams p = {(uint8_t)v[1], (uint8_t)v[2], (uint8_t)v[3], (uint8_t)v[4], (uint16_t)v[5], (uint32_t)v[6], (uint32_t)v[7],
-                  (int16_t)v[17], (int16_t)v[18], (int16_t)v[19], (uint8_t)(v[16] ? 1 : 0), nullptr};
+                  (int16_t)v[17], (int16_t)v[18], (int16_t)v[19], (uint8_t)(v[16] ? 1 : 0), nullptr, (uint8_t)v[26]};
     FxText tx;
     if (v[20] > 0 && v[20] <= PREVIEW_TEXTS) {
       tx.text = texts[v[20] - 1];

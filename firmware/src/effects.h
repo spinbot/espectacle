@@ -17,7 +17,8 @@ struct Geo {
   uint8_t  pad;
 };
 
-#define FX_COUNT  24
+#define FX_COUNT  25
+#define FX_FACE   24       // a face with expressions and a moving mouth (scale: expression, see effects.cpp)
 #define FX_FIRST_VIEW 19   // effects 19.. are 2D pictures seen from a camera (dir = where it looks)
 // Online effects (marquee, video...): drawn by the ESPectacle server and streamed with DDP to
 // destination 2 (the "online layer"); LEDs whose effect is one of these show that layer.
@@ -71,6 +72,7 @@ struct FxParams {
   int16_t  dx, dy, dz;   // direction of travel (unit vector, 4096 == 1) for moving effects
   uint8_t  hasDir;       // 0: each effect's own default direction
   const FxText *tx;      // text effects: what to write (null: not given, so the server streams it)
+  uint8_t  mouth;        // Face: 0 = the expression's own mouth, else 1 + a mouth shape (a show's mouth track)
 };
 
 // How a text picture is fitted to its LEDs (fxTextBox).
@@ -107,6 +109,8 @@ struct FxCtx {
   uint32_t scroll8;        // columns scrolled, x256
   uint32_t colorMs;        // ms / 40, for the palette colouring
   TextFit  fit;
+  // Face: expression (0-7), drawn as an outline, eyes blinking now, the mouth shape (FACE_* visemes)
+  uint8_t  faceExpr, faceOutline, faceBlink, faceMouth;
 };
 
 inline uint16_t fxRateFromSpeed(uint8_t spd) { return (uint16_t)((spd + 1) * 32); }

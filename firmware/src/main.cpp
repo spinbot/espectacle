@@ -197,6 +197,7 @@ static void handleInfo() {
   d["scenes"] = true;                  // POST /api/show/play {"scene": true} loops (the normal look as a scene)
   d["showQueue"] = true;               // POST /api/show/play with a later start while it plays: carries on until then
   d["showFrom"] = true;                // POST /api/show/play {"from"}: a trimmed show, queued until its start
+  d["faceMouth"] = true;               // Face mouth tracks: show segments of 33 integers and POST /api/show/mouth
   d["curves"] = true;                  // show segments of 32 integers with brightness curves ("cv" in the upload)
   d["audio"] = true;                   // a speaker can be set up ("speaker" in /api/config) and play: POST /api/audio
   if (cfg.speaker.on) {
@@ -464,7 +465,7 @@ static void handleTime() {
 // body: {"s":[zone,t0,t1,p0,fx,pal,bri,scl,rate,c1,c2, mode,cx,cy,cz,half,ymin,height,radius, ...]}
 // then optionally hasDir,dx,dy,dz (direction of travel, 4096 == 1)
 // - nineteen or twenty-three integers per segment (mode and the group frame: see Frame in effects.h),
-// twenty-nine with text, box and target, thirty-two with curve, curve mode and span (see ShowSeg),
+// twenty-nine with text, box and target, thirty-two with curve, curve mode and span, thirty-three with a Face mouth track (see ShowSeg),
 // sorted by zone then time. Uploading stops any playing show.
 static void handleShowUpload() {
   JsonDocument d;
@@ -493,7 +494,7 @@ static void handleShowUpload() {
   }
   JsonArray a = d["s"].as<JsonArray>();
   int perArg = server.arg("per").toInt();
-  int per = perArg == 32 ? 32 : perArg == 29 ? 29 : perArg == 23 ? 23 : 19;
+  int per = perArg == 33 ? 33 : perArg == 32 ? 32 : perArg == 29 ? 29 : perArg == 23 ? 23 : 19;
   if (a.isNull() || a.size() % per) return sendErr(400, "bad segment array");
   int idx = offset;
   for (size_t k = 0; k + per - 1 < a.size(); k += per, idx++) {
@@ -519,9 +520,10 @@ static void handleShowUpload() {
     s.text = per >= 29 ? (uint8_t)constrain(a[k + 23].as<int>(), 0, SHOW_TEXTS) : 0;
     for (int i = 0; i < 4; i++) s.box[i] = per >= 29 ? clamp16i(a[k + 24 + i]) : (i % 2 ? 0 : 1);
     s.target = per >= 29 ? a[k + 28].as<uint32_t>() : 0;
-    s.curve = per == 32 ? (uint8_t)constrain(a[k + 29].as<int>(), 0, SHOW_CURVES) : 0;
-    s.curveMode = per == 32 ? (uint8_t)constrain(a[k + 30].as<int>(), 0, 2) : 0;
-    s.curveSpan = per == 32 ? a[k + 31].as<uint32_t>() : 0;
+    s.curve = per >= 32 ? (uint8_t)constrain(a[k + 29].as<int>(), 0, SHOW_CURVES) : 0;
+    s.curveMode = per >= 32 ? (uint8_t)constrain(a[k + 30].as<int>(), 0, 2) : 0;
+    s.curveSpan = per >= 32 ? a[k + 31].as<uint32_t>() : 0;
+    s.mouth = per == 33 ? (uint8_t)constrain(a[k + 32].as<int>(), 0, SHOW_MOUTHS) : 0;
     if (!showAdd(idx, s)) { showClear(); return sendErr(400, "bad or out-of-order segment"); }
   }
   if (server.arg("final").toInt() && !showCommit()) return sendErr(400, "incomplete show upload");
@@ -578,6 +580,20 @@ static void handleAudio() {
     if (strlen(url) >= 200 || strncmp(url, "http://", 7) != 0) return sendErr(400, "bad audio url");
     audioPlay(url, d["start"].as<long long>(), d["queue"] | false, d["from"] | 0u, d["to"] | 0u);
   }
+  sendOk();
+}
+
+// POST /api/show/mouth?id=<show>&i=<track>[&append=1] {"k": [(ms << 4) | shape, ...]}: a Face mouth track of the
+// loaded show (sent after its segments; long tracks in several parts).
+static void handleShowMouth() {
+  JsonDocument d;
+  if (!readBody(d)) return;
+  if (!showCount() || (uint32_t)strtoul(server.arg("id").c_str(), nullptr, 10) != showId()) return sendErr(409, "show not loaded");
+  JsonArray a = d["k"].as<JsonArray>();
+  static uint32_t keys[512];
+  uint16_t n = 0;
+  for (JsonVariant v : a) { if (n < 512) keys[n++] = v.as<uint32_t>(); }
+  if (!showAddMouth((uint8_t)server.arg("i").toInt(), keys, n, server.arg("append").toInt() != 0)) return sendErr(507, "mouth track too big");
   sendOk();
 }
 
@@ -726,6 +742,7 @@ static void httpBegin() {
   server.on("/api/show", HTTP_GET, handleShowGet);
   server.on("/api/show", HTTP_POST, handleShowUpload);
   server.on("/api/show/play", HTTP_POST, handleShowPlay);
+  server.on("/api/show/mouth", HTTP_POST, handleShowMouth);
   server.on("/api/audio", HTTP_POST, handleAudio);
   server.on("/api/show/stop", HTTP_POST, handleShowStop);
   server.on("/api/reboot", HTTP_POST, handleReboot);

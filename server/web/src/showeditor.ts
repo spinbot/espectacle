@@ -4,10 +4,12 @@ import { Timeline, clock, LANE_H, RULER_H, WAVE_H, type Selection } from './time
 import { MusicPlayer, analyse, ENVELOPE_RATE, type Analysis } from './audio.js';
 import { songMap } from '../../shared/songmap.js';
 import type { ZoneFrame } from './fx.js';
-import { compileShow, activeSegments, segmentBri, showGain, showSpan, newTrack, normaliseShow, uuid, type Show, type ShowClip, type ShowTrack, type Segment } from '../../shared/show.js';
+import { compileShow, activeSegments, mouthAt, segmentBri, showGain, showSpan, newTrack, normaliseShow, uuid, type Show, type ShowClip, type ShowTrack, type Segment } from '../../shared/show.js';
 import { showDirArrow } from './dirpicker.js';
 import { lookFields } from './lookfields.js';
 import { curveEditor } from './curve.js';
+import { mouthEditor, mouthForKey, setMouth, TYPE_LEAD } from './mouth.js';
+import { FX_FACE } from '../../shared/catalog.js';
 import { showSources, type OnlineSource } from '../../shared/onlineframe.js';
 import { zoneOfPlantAt, type Layout } from '../../shared/layout.js';
 import { isTextFx, segmentTexts, type SegmentText } from '../../shared/textfx.js';
@@ -141,9 +143,23 @@ export class ShowEditor {
     this.timeline.draw();
   }
 
+  /** Typing mouth shapes for the selected Face clip (see mouth.ts). */
+  private mouthTyping = false;
+
   private keys = (e: KeyboardEvent) => {
     const tag = (e.target as HTMLElement).tagName;
     if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+    // A mouth shape at the playhead for the selected Face clip (a little earlier while playing: reaction time).
+    const sel = this.timeline.selection, v = mouthForKey(e.key);
+    if (this.mouthTyping && sel?.clip && v >= 0 && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      const clip = this.show.tracks.find(t => t.id === sel.track)?.clips.find(x => x.id === sel.clip);
+      if (clip?.fx === FX_FACE) {
+        e.preventDefault();
+        const t = this.playing ? Math.max(0, this.music.position - TYPE_LEAD) : this.timeline.position;
+        if (setMouth(clip, t, v)) { this.changed(); this.timeline.draw(); if (!this.playing) this.renderInspector(sel); }
+        return;
+      }
+    }
     if (e.code === 'Space') { e.preventDefault(); this.toggle(); }
     if ((e.key === 'Delete' || e.key === 'Backspace') && this.timeline.selection?.clip) {
       e.preventDefault();
@@ -176,7 +192,7 @@ export class ShowEditor {
       const t = this.texts.get(s);
       return {
         zone: s.zone, fx: s.fx, pal: s.pal, bri: segmentBri(s, tMs), scl: s.scl, rate: s.rate, c1: s.c1, c2: s.c2,
-        mode: s.mode, group: s.group, ms: tMs - s.p0, dir: s.dir,
+        mode: s.mode, group: s.group, ms: tMs - s.p0, dir: s.dir, mouth: mouthAt(s.mouth, tMs - s.p0),
         text: t ? { text: t.str, box: t.box, target: t.target } : null,
       };
     });
@@ -401,7 +417,7 @@ export class ShowEditor {
   }
 
   private clipInspector(box: HTMLElement, track: ShowTrack, c: ShowClip) {
-    box.innerHTML = `<div id="c-look"></div><div id="c-curve"></div>
+    box.innerHTML = `<div id="c-look"></div><div id="c-mouth"></div><div id="c-curve"></div>
       <h2>Timing</h2>
       <div class="row"><label class="field">Start (s) <input id="c-start" type="number" step="0.05" min="0" value="${c.start.toFixed(2)}"></label>
       <label class="field">Length (s) <input id="c-dur" type="number" step="0.05" min="0.1" value="${c.duration.toFixed(2)}"></label></div>
@@ -415,6 +431,11 @@ export class ShowEditor {
     };
     lookFields($('#c-look', box), c, { bpm: this.show.bpm, edit });
     curveEditor($('#c-curve', box), c, this.show.bpm, edit);
+    if (c.fx === FX_FACE) mouthEditor($('#c-mouth', box), c, {
+      position: () => this.timeline.position, typing: this.mouthTyping, setTyping: on => { this.mouthTyping = on; }, edit,
+      music: () => this.music.buffer,
+      lyrics: () => (this.show.lyrics ? { text: this.show.lyrics, offset: this.show.lyricsOffset ?? 0 } : null),
+    });
     const num = (id: string, f: (v: number) => void) => {
       const el = box.querySelector<HTMLInputElement>(id);
       if (el) el.oninput = () => edit(() => f(Number(el.value)));
@@ -422,7 +443,8 @@ export class ShowEditor {
     num('#c-start', v => { if (v >= 0) c.start = v; });
     num('#c-dur', v => { if (v > 0) c.duration = v; });
     $('#c-dup', box).onclick = () => {
-      const d: ShowClip = { ...c, id: uuid(), start: c.start + c.duration, curve: c.curve ? structuredClone(c.curve) : null };
+      const d: ShowClip = { ...c, id: uuid(), start: c.start + c.duration, curve: c.curve ? structuredClone(c.curve) : null,
+        mouth: c.mouth ? c.mouth.map(k => [...k] as [number, number]) : null };
       track.clips.push(d);
       track.clips.sort((a, b) => a.start - b.start);
       this.changed();
@@ -497,6 +519,15 @@ export class ShowEditor {
       <label class="slider">Music volume: <span id="s-volv">${Math.round(s.volume ?? 100)}</span>% <input id="s-vol" type="range" min="0" max="200" step="5" value="${Math.round(s.volume ?? 100)}"></label>
       <p class="hint">For this show's song on every speaker (Home Assistant and the controllers'), and here. Over 100% boosts a quiet song
         (a limiter keeps it from distorting).</p>
+      <h2>Lyrics</h2>
+      <div class="row lyr-find"><input id="s-lq" placeholder="Artist and song title" value="${esc(s.audioName ? s.audioName.replace(/\.[a-z0-9]+$/i, '').replace(/[_-]+/g, ' ') : s.name)}">
+        <button id="s-lfind">Find lyrics</button></div>
+      <div id="s-lres"></div>
+      <label class="field">Lyrics <textarea id="s-lyr" rows="6" spellcheck="false" placeholder="[00:12.30] A line with its time&#10;or plain lines, one per sung line">${esc(s.lyrics ?? '')}</textarea></label>
+      <label class="field">Lyrics timing (s, + later) <input id="s-loff" type="number" step="0.05" value="${s.lyricsOffset ?? 0}"></label>
+      <p class="hint">For Face clips' mouths (Fill from the lyrics). Lyrics with line times ([00:12.30] …, from lrclib.net or a .lrc
+        file) are followed line by line; plain lines are shared out over the singing in order. If the mouth is early or late
+        on a whole song, move the lyrics with the timing.</p>
       <h2>Trim</h2>
       <div class="row"><label class="field">Start at (s) <input id="s-tstart" type="number" min="0" step="0.1" value="${s.trimStart != null ? s.trimStart.toFixed(1) : ''}" placeholder="0"></label>
       <label class="field">End at (s) <input id="s-tend" type="number" min="0" step="0.1" value="${s.trimEnd != null ? s.trimEnd.toFixed(1) : ''}" placeholder="${s.duration.toFixed(1)}"></label></div>
@@ -528,6 +559,32 @@ export class ShowEditor {
     const vol = $<HTMLInputElement>('#s-vol', box);
     vol.oninput = () => { $('#s-volv', box).textContent = vol.value; this.music.volume = Number(vol.value) / 100; };
     vol.onchange = () => edit(() => { const v = Number(vol.value); s.volume = v === 100 ? null : v; });
+    // ---- lyrics ----
+    const lyr = $<HTMLTextAreaElement>('#s-lyr', box);
+    lyr.onchange = () => edit(() => { s.lyrics = lyr.value.trim() ? lyr.value : null; });
+    $<HTMLInputElement>('#s-loff', box).onchange = e => edit(() => { const v = Number((e.target as HTMLInputElement).value); s.lyricsOffset = v || null; });
+    const lres = $('#s-lres', box);
+    $('#s-lfind', box).onclick = async () => {
+      const q = $<HTMLInputElement>('#s-lq', box).value.trim();
+      if (!q) return;
+      lres.innerHTML = '<p class="hint">Looking…</p>';
+      try {
+        const r = await fetch(`/api/lyrics/search?q=${encodeURIComponent(q)}`, { credentials: 'same-origin' });
+        const j = await r.json();
+        if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
+        const list = j as { title: string; artist: string; duration: number | null; synced: boolean; lyrics: string }[];
+        if (!list.length) { lres.innerHTML = '<p class="hint">Nothing found. Try fewer words, or paste the lyrics below.</p>'; return; }
+        const mmss = (d: number | null) => (d ? `${Math.floor(d / 60)}:${String(Math.round(d % 60)).padStart(2, '0')}` : '');
+        lres.innerHTML = list.map((x, i) => `<div class="lyr-res"><span><b>${esc(x.title)}</b> · ${esc(x.artist)}${x.duration ? ` · ${mmss(x.duration)}` : ''}
+          <span class="sub">${x.synced ? 'with line times' : 'plain'}</span></span><button data-luse="${i}">Use</button></div>`).join('')
+          + `<p class="hint">Pick the one as long as your song (${mmss(s.duration)}) with line times if there is one.</p>`;
+        lres.querySelectorAll<HTMLButtonElement>('[data-luse]').forEach(b => b.onclick = () => {
+          const x = list[Number(b.dataset.luse)];
+          if (s.lyrics && s.lyrics !== x.lyrics && !confirm('Replace the lyrics you have?')) return;
+          edit(() => { s.lyrics = x.lyrics; }, true);
+        });
+      } catch (err) { lres.innerHTML = `<p class="hint warn-text">${esc((err as Error).message)}</p>`; }
+    };
     const trim = (k: 'trimStart' | 'trimEnd', v: number | null) => edit(() => {
       s[k] = v == null || !Number.isFinite(v) ? null : Math.min(Math.max(0, Math.round(v * 20) / 20), s.duration);
       if (s.trimStart != null && s.trimEnd != null && s.trimEnd - s.trimStart < 0.5) s[k === 'trimStart' ? 'trimEnd' : 'trimStart'] = null;

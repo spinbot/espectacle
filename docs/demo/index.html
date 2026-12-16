@@ -69,7 +69,8 @@
         </div>
         <label class="slider">Brightness <input id="bri" type="range" min="0" max="255"></label>
         <label class="slider">Speed <input id="spd" type="range" min="0" max="255"></label>
-        <label class="slider"><span id="scl-label">Scale</span> <input id="scl" type="range" min="0" max="255"></label>
+        <label class="slider" id="scl-row"><span id="scl-label">Scale</span> <input id="scl" type="range" min="0" max="255"></label>
+        <div id="face-row" hidden></div>
         <label id="during-row" class="field" hidden>While counting <input id="look-during" maxlength="64" placeholder="24 DAYS - or e.g. %d days until Christmas!"></label>
         <p id="during-hint" class="hint" hidden>%d days · %D “24 days” (the clock on the last day) · %h, %m, %s hours, minutes, seconds · %t 05:12:09</p>
         <label id="text-row" class="field" hidden>Text <input id="look-text" maxlength="64" placeholder="Merry Christmas"></label>

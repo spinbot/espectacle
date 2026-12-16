@@ -50,7 +50,7 @@ const fwAtLeast = (fw: unknown, major: number, minor: number) => {
  * so it only gets those zones' segments (per: its upload, made when first needed).
  */
 interface Current {
-  show: Show; plain: ShowUpload; text: ShowUpload | null; curve?: ShowUpload | null; t0: number; endsAt: number; scene?: boolean;
+  show: Show; plain: ShowUpload; text: ShowUpload | null; curve?: ShowUpload | null; mouth?: ShowUpload | null; t0: number; endsAt: number; scene?: boolean;
   zones?: Map<string, Set<number>>; per?: Map<string, ShowUpload>;
   stream?: boolean;        // drawn by the server and streamed whole (Show.stream): nothing loaded on the controllers
   from?: number;           // trimmed: show time (ms) it begins at; t0 is still its time 0 (endsAt its trimmed end)
@@ -68,7 +68,7 @@ function segmentInts(s: Segment, withDir: boolean): number[] {
 }
 
 /** A show as one kind of controller takes it: its segments as integers (19, 23, 29 or 32 each), its texts and curves. */
-interface ShowUpload { id: number; ints: number[][]; per: number; texts?: string[]; curves?: number[][] }
+interface ShowUpload { id: number; ints: number[][]; per: number; texts?: string[]; curves?: number[][]; mouths?: number[][] }
 
 /** A curve's points as the firmware takes them: (position 0–65535 << 8) | level 0–255. */
 const packCurve = (points: [number, number][]) => points.map(([u, l]) => Math.round(u * 65535) * 256 + Math.round(l * 255));
@@ -553,6 +553,22 @@ export class Scheduler {
       });
       curve = { id: fnv(ints32.flat().concat(chars, curves.flat(), [32])), ints: ints32, per: 32, texts, curves };
     }
+    // Face mouth tracks, for controllers that play them ("faceMouth"): 33-integer segments and the tracks,
+    // each key (ms from the clip's start << 4) | shape.
+    let mouth: ShowUpload | null = null;
+    if (segs.some(x => x.mouth?.length)) {
+      const table: string[] = [], mouths: number[][] = [];
+      const ints33 = segs.map((x, i) => {
+        const base = curve ? curve.ints[i] : (ints29 ? ints29[i] : segmentInts(x, true).concat([0, 1, 0, 1, 0, 0])).concat([0, 0, 0]);
+        if (!x.mouth?.length) return base.concat([0]);
+        const key = JSON.stringify(x.mouth);
+        let k = table.indexOf(key);
+        if (k < 0 && table.length < 16) { k = table.push(key) - 1; mouths.push(x.mouth.map(([ms, v]) => ms * 16 + (v & 15))); }
+        return base.concat([k < 0 ? 0 : k + 1]);
+      });
+      mouth = { id: fnv(ints33.flat().concat(chars, (curve?.curves ?? []).flat(), mouths.flat(), [33])), ints: ints33, per: 33,
+        texts, curves: curve?.curves, mouths };
+    }
     const needs = segs.some(x => x.fx >= 200) ? [1, 8] : segs.some(x => x.fx >= 19) ? [1, 7] : withDir || segs.some(x => x.fx >= 15) ? [1, 6] : [1, 3];
     // Streamed whole: the server draws every frame, so any firmware shows it and nothing is loaded.
     const stream = !opts.scene && !!show.stream && !!this.streamer?.canStream;
@@ -568,7 +584,9 @@ export class Scheduler {
     const devSpeakers = !opts.scene && show.audioFile && this.pcm ? online.filter(c => this.controllers.status.get(c.id)?.speaker) : [];
     if (devSpeakers.length) void this.pcm!.ensure(show.audioFile!).catch(() => {});      // (decoded while the show loads)
 
-    const cur: Current = { show, plain: { id, ints, per: withDir ? 23 : 19 }, text, curve, t0: 0, endsAt: 0, scene: opts.scene, zones: controllerZones(layout), stream, from, to: trimmed ? Math.round(span!.end * 1000) : 0 };
+    const cur: Current = { show, plain: { id, ints, per: withDir ? 23 : 19 }, text, curve, mouth, t0: 0, endsAt: 0, scene: opts.scene, zones: controllerZones(layout), stream, from, to: trimmed ? Math.round(span!.end * 1000) : 0 };
+    const noFace = segs.some(x => x.fx === 24) && !stream ? ready.filter(c => Number(this.controllers.status.get(c.id)?.fxCount ?? 0) < 25) : [];
+    if (noFace.length) this.message = `${this.message ? `${this.message} ` : ''}${noFace.map(c => c.name).join(', ')} need${noFace.length === 1 ? 's' : ''} the updated firmware for the Face effect.`;
     const flat = curve && !stream ? ready.filter(c => !this.controllers.status.get(c.id)?.curves) : [];
     if (flat.length) {
       const m = `${flat.map(c => c.name).join(', ')} play${flat.length === 1 ? 's' : ''} "${show.name}" without its brightness curves until updated.`;
@@ -659,7 +677,9 @@ export class Scheduler {
 
   /** The version of the show a controller takes: with its curves, or the texts when it draws text effects itself. */
   private uploadFor(cid: string, cur: Current): ShowUpload {
-    const all = cur.curve && this.controllers.status.get(cid)?.curves ? cur.curve     // (draws text too)
+    const st = this.controllers.status.get(cid);
+    const all = cur.mouth && st?.faceMouth ? cur.mouth                                  // (curves and text too)
+      : cur.curve && st?.curves ? cur.curve     // (draws text too)
       : cur.text && this.controllers.drawsText(cid) ? cur.text : cur.plain;
     // Only the segments for its own props: a controller holds far fewer than the whole show (memory is
     // what limits a show's size on boards without PSRAM).
@@ -688,6 +708,14 @@ export class Scheduler {
       if (offset === 0 && cur.texts) body.t = cur.texts;
       if (offset === 0 && cur.curves) body.cv = cur.curves;
       await request(host, 'POST', `/api/show?${q}`, body, 8000);
+    }
+    // Face mouth tracks, after the segments (long ones in parts).
+    for (const [i, keys] of (cur.mouths ?? []).entries()) {
+      for (let k = 0; k === 0 || k < keys.length; k += 400) {
+        const q = new URLSearchParams({ id: String(cur.id), i: String(i) });
+        if (k) q.set('append', '1');
+        await request(host, 'POST', `/api/show/mouth?${q}`, { k: keys.slice(k, k + 400) }, 8000);
+      }
     }
   }
 

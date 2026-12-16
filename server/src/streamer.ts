@@ -9,7 +9,7 @@ import { promises as fs } from 'fs';
 import { env } from './env.js';
 import type { AppData, LightState } from '../shared/project.js';
 import { computeLayout, yardFront, zoneOfPlantAt } from '../shared/layout.js';
-import { activeSegments, compileShow, normaliseShow, segmentBri, showSpan, showsOf, type Segment, type Show } from '../shared/show.js';
+import { activeSegments, compileShow, mouthAt, normaliseShow, segmentBri, showSpan, showsOf, type Segment, type Show } from '../shared/show.js';
 import { Effects, wasmEnv, type ZoneFrame } from '../web/src/fx.js';
 import { segmentTexts } from '../shared/textfx.js';
 import type { Layout } from '../shared/layout.js';
@@ -262,7 +262,7 @@ export class Streamer {
     const zones: ZoneFrame[] = t < begin || t >= end ? [] : [...activeSegments(f.segs, t).values()].map(s => {
       const x = f.texts.get(s);
       return { zone: s.zone, fx: s.fx, pal: s.pal, bri: segmentBri(s, t), scl: s.scl, rate: s.rate, c1: s.c1, c2: s.c2,
-        mode: s.mode, group: s.group, ms: t - s.p0, dir: s.dir, text: x ?? null };
+        mode: s.mode, group: s.group, ms: t - s.p0, dir: s.dir, text: x ?? null, mouth: mouthAt(s.mouth, t - s.p0) };
     });
     fx.setZones(zones);
     const videos = t < begin || t >= end ? [] : showSources(f.segs, t, now, this.timeZone()).filter(s => !isTextFx(s.params.fx));

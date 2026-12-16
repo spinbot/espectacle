@@ -5,7 +5,8 @@ import type { AppData, Plant } from '../../shared/project.js';
 import { mapIsCurrent, zoneOfPlantAt, type Layout } from '../../shared/layout.js';
 import { controllerText, countdownTargetSec, isTextFx, pictureBox } from '../../shared/textfx.js';
 import type { ZoneFrame } from './fx.js';
-import { EFFECTS, ONLINE_EFFECTS, PALETTES, fxInfo, rateFromSpeed } from '../../shared/catalog.js';
+import { EFFECTS, ONLINE_EFFECTS, PALETTES, fxInfo, rateFromSpeed, FX_FACE, faceDefaults } from '../../shared/catalog.js';
+import { faceFields } from './facefields.js';
 import { textFromParts, textParts } from '../../shared/online.js';
 import { toLocalInput, fromLocalInput } from './dates.js';
 
@@ -69,7 +70,7 @@ export function ownLookEditor(box: HTMLElement, p: Plant) {
       </div>
       <label class="slider">Brightness <input data-k="bri" type="range" min="1" max="255" value="${l.bri}"></label>
       <label class="slider">Speed <input data-k="spd" type="range" min="0" max="255" value="${l.spd}"></label>
-      <label class="slider">${e.scaleLabel ?? 'Scale'} <input data-k="scl" type="range" min="0" max="255" value="${l.scl}"></label>
+      ${e.face ? '<div data-face></div>' : `<label class="slider">${e.scaleLabel ?? 'Scale'} <input data-k="scl" type="range" min="0" max="255" value="${l.scl}"></label>`}
       ${e.usesTarget ? `<label class="field">While counting <input data-t="during" maxlength="64" value="${esc(tp.during)}" placeholder="24 DAYS - or e.g. %d days until Christmas!"></label>
         <p class="hint">%d days · %D “24 days” (the clock on the last day) · %h, %m, %s hours, minutes, seconds · %t 05:12:09</p>` : ''}
       ${e.usesText ? `<label class="field">${e.usesTarget ? 'When it gets there, show' : 'Text'} <input data-t="after" maxlength="64" value="${esc(tp.after)}" placeholder="${e.usesTarget ? 'MERRY CHRISTMAS' : 'Merry Christmas'}"></label>
@@ -95,7 +96,9 @@ export function ownLookEditor(box: HTMLElement, p: Plant) {
   box.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[data-k]').forEach(el => {
     el.oninput = el.onchange = () => {
       const k = el.dataset.k as 'fx' | 'pal' | 'bri' | 'spd' | 'scl' | 'c1' | 'c2';
-      l[k] = el.type === 'color' ? parseInt(el.value.slice(1), 16) : Number(el.value);
+      const v = el.type === 'color' ? parseInt(el.value.slice(1), 16) : Number(el.value);
+      if (k === 'fx' && v === FX_FACE && l.fx !== FX_FACE) faceDefaults(l);
+      l[k] = v;
       l.fixed = true;
       send(k === 'fx' || k === 'pal');                       // other fields to show
     };
@@ -106,6 +109,8 @@ export function ownLookEditor(box: HTMLElement, p: Plant) {
     send();
   };
   box.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[data-t]').forEach(el => { el.oninput = el.onchange = textIn; });
+  const faceBox = q<HTMLElement>('[data-face]');
+  if (faceBox) faceFields(faceBox, l.scl, v => { l.scl = v; l.fixed = true; send(); });
   const target = q<HTMLInputElement>('[data-target]');
   if (target) target.onchange = () => { l.target = fromLocalInput(target.value); send(); };
 }

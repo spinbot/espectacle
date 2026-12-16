@@ -193,6 +193,25 @@ export function makeApp() {
 
   // ---- music ----
   app.get('/api/audio', async (_req, res) => { res.json(await storage.listAudio()); });
+  // Lyrics for a show's song (the Face's mouth), from LRCLIB (lrclib.net: free, with line times for many songs).
+  app.get('/api/lyrics/search', async (req, res) => {
+    const q = String(req.query.q ?? '').trim().slice(0, 200);
+    if (!q) { res.json([]); return; }
+    const base = (env('LRCLIB_URL') ?? 'https://lrclib.net').replace(/\/+$/, '');
+    try {
+      const r = await fetch(`${base}/api/search?q=${encodeURIComponent(q)}`, {
+        headers: { 'User-Agent': 'ESPectacle (Christmas lights; https://github.com)' }, signal: AbortSignal.timeout(10000),
+      });
+      if (!r.ok) throw new Error(`lrclib.net answered ${r.status}`);
+      const list = await r.json() as { trackName?: string; artistName?: string; albumName?: string; duration?: number; instrumental?: boolean; plainLyrics?: string | null; syncedLyrics?: string | null }[];
+      res.json(list.filter(x => x.syncedLyrics || x.plainLyrics).slice(0, 10).map(x => ({
+        title: x.trackName ?? '', artist: x.artistName ?? '', album: x.albumName ?? '', duration: x.duration ?? null,
+        synced: !!x.syncedLyrics, lyrics: x.syncedLyrics || x.plainLyrics || '',
+      })));
+    } catch (e) {
+      res.status(502).json({ error: `Couldn't get lyrics from lrclib.net: ${(e as Error).message}` });
+    }
+  });
   app.get('/api/audio/:name', (req, res) => {
     let file: string;
     try { file = storage.audioPath(req.params.name); } catch { res.status(400).end(); return; }

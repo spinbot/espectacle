@@ -1,11 +1,13 @@
 // Canvas timeline for the show editor: ruler, waveform, beat grid, one lane per track, clips.
 import type { Show, ShowClip, ShowTrack } from '../../shared/show.js';
-import { newClip, clipCycle, curveLevel, showSpan } from '../../shared/show.js';
+import { newClip, clipCycle, curveLevel, showSpan, MOUTH_SHAPES } from '../../shared/show.js';
+import { FX_FACE } from '../../shared/catalog.js';
 import { PALETTES, fxInfo } from '../../shared/catalog.js';
 import { ENVELOPE_RATE } from './audio.js';
 
 export const RULER_H = 26, WAVE_H = 56, LANE_H = 54;
-const HANDLE = 8;                 // px at a clip's right edge that resize instead of move
+const HANDLE = 8;
+const MOUTH_BAND = 14;            // px along a Face clip's bottom with its mouth keys                 // px at a clip's right edge that resize instead of move
 
 export interface Selection { track: string; clip?: string }
 
@@ -29,7 +31,8 @@ export class Timeline {
   selection: Selection | null = null;
   template: Partial<ShowClip> = {};
   private drag?: {
-    mode: 'move' | 'resize' | 'seek' | 'add' | 'trimStart' | 'trimEnd';
+    mode: 'move' | 'resize' | 'seek' | 'add' | 'trimStart' | 'trimEnd' | 'mouth';
+    key?: [number, number];        // mouth: the key being dragged
     track: ShowTrack; clip?: ShowClip; x0: number; y0: number; start: number; duration: number; moved: boolean;
   };
 
@@ -39,6 +42,7 @@ export class Timeline {
     this.canvas.addEventListener('pointerdown', e => this.down(e));
     this.canvas.addEventListener('pointermove', e => this.move(e));
     this.canvas.addEventListener('pointerup', e => this.up(e));
+    this.canvas.addEventListener('dblclick', e => this.dbl(e));
     this.canvas.addEventListener('wheel', e => this.wheel(e), { passive: false });
     // The ruler and the music stay at the top as the tracks scroll.
     queueMicrotask(() => this.scroller?.addEventListener('scroll', () => this.draw(), { passive: true }));
@@ -273,6 +277,25 @@ export class Timeline {
     }
     g.fillStyle = 'rgba(255,255,255,0.8)';               // resize grip
     g.fillRect(x1 - 5, y + h / 2 - 8, 2, 16);
+    if (c.fx === FX_FACE && c.mouth?.length) {         // its mouth track: a tick (and letter) per shape along the bottom
+      g.save();
+      g.beginPath();
+      g.rect(x0, y, x1 - x0, h);
+      g.clip();
+      g.font = '600 9px -apple-system, sans-serif';
+      g.textBaseline = 'bottom';
+      let lastX = -1e9;
+      for (const [t, v] of c.mouth) {
+        const x = Math.round(x0 + t * this.pps);
+        if (x < x0 - 1 || x > x1 + 1) continue;
+        g.fillStyle = 'rgba(0,0,0,0.6)';
+        g.fillRect(x - 1, y + h - MOUTH_BAND, 3, MOUTH_BAND);
+        g.fillStyle = '#fde68a';
+        g.fillRect(x, y + h - MOUTH_BAND, 1, MOUTH_BAND);
+        if (x - lastX >= 12) { g.fillText(MOUTH_SHAPES[v]?.key.toUpperCase() ?? '?', x + 2, y + h - 1); lastX = x; }
+      }
+      g.restore();
+    }
   }
 
   // ---------- interaction ----------
@@ -309,6 +332,12 @@ export class Timeline {
       return;
     }
     if (!h.track) return;
+    const mk = this.mouthKeyAt(h);
+    if (mk && h.clip) {
+      this.select({ track: h.track!.id, clip: h.clip.id });
+      this.drag = { mode: 'mouth', track: h.track!, clip: h.clip, key: mk, x0: h.x, y0: h.y, start: mk[0], duration: 0, moved: false };
+      return;
+    }
     if (h.clip) {
       this.select({ track: h.track.id, clip: h.clip.id });
       this.drag = { mode: h.edge ? 'resize' : 'move', track: h.track, clip: h.clip, x0: h.x, y0: h.y,
@@ -352,6 +381,11 @@ export class Timeline {
       }
       this.host.changed();
       this.draw();
+    } else if (d.mode === 'mouth' && d.clip && d.key && d.moved) {
+      d.key[0] = Math.round(Math.min(d.clip.duration, Math.max(0, d.start + dt)) * 100) / 100;
+      d.clip.mouth!.sort((a, b) => a[0] - b[0]);
+      this.host.changed();
+      this.draw();
     } else if (d.mode === 'resize' && d.clip) {
       const end = this.snapTime(d.start + d.duration + dt);
       d.clip.duration = Math.max((beat ?? 0.4) / 2, end - d.clip.start);
@@ -366,6 +400,7 @@ export class Timeline {
     this.canvas.releasePointerCapture(e.pointerId);
     if (!d) return;
     if (d.mode === 'trimStart' || d.mode === 'trimEnd') { this.host.selected(this.selection); this.draw(); return; }
+    if (d.mode === 'mouth') { if (d.moved) this.host.selected(this.selection); this.draw(); return; }
     if (d.mode === 'add' && !d.moved) {
       const beat = this.beat() ?? 0.5;
       const start = Math.max(0, this.snap ? this.snapTime(d.start - beat / 2) : d.start);
@@ -379,6 +414,32 @@ export class Timeline {
     } else if (d.clip) {
       d.track.clips.sort((a, b) => a.start - b.start);
     }
+    this.draw();
+  }
+
+  /** A mouth key under the pointer: on the selected Face clip, in the band along its bottom. */
+  private mouthKeyAt(h: { x: number; y: number; clip?: ShowClip; track?: ShowTrack }): [number, number] | null {
+    const c = h.clip;
+    if (!c || c.fx !== FX_FACE || !c.mouth?.length || this.selection?.clip !== c.id || !h.track) return null;
+    const lane = this.host.show().tracks.indexOf(h.track);
+    const bottom = RULER_H + WAVE_H + lane * LANE_H + LANE_H - 5;
+    if (h.y < bottom - MOUTH_BAND - 2 || h.y > bottom) return null;
+    let best: [number, number] | null = null, bd = 6;
+    for (const k of c.mouth) {
+      const dx = Math.abs(this.x(c.start + k[0]) - h.x);
+      if (dx <= bd) { bd = dx; best = k; }
+    }
+    return best;
+  }
+
+  /** Double-click a mouth key: delete it. */
+  private dbl(e: MouseEvent) {
+    const h = this.hit(e as PointerEvent);
+    const k = this.mouthKeyAt(h);
+    if (!k || !h.clip?.mouth) return;
+    h.clip.mouth = h.clip.mouth.filter(x => x !== k);
+    this.host.changed();
+    this.host.selected(this.selection);
     this.draw();
   }
 

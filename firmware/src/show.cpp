@@ -22,6 +22,40 @@ static const char EMPTY[] = "";
 static uint32_t curvePts[SHOW_CURVES][SHOW_CURVE_POINTS];   // a show's brightness curves
 static uint8_t  curveLen[SHOW_CURVES];
 static uint8_t  nCurves = 0;
+static uint32_t *mouthKeys[SHOW_MOUTHS];                     // a show's face mouth tracks
+static uint16_t mouthLen[SHOW_MOUTHS];
+
+static void clearMouths() {
+  for (int i = 0; i < SHOW_MOUTHS; i++) { free(mouthKeys[i]); mouthKeys[i] = nullptr; mouthLen[i] = 0; }
+}
+
+bool showAddMouth(uint8_t idx, const uint32_t *keys, uint16_t n, bool append) {
+  if (idx >= SHOW_MOUTHS) return false;
+  if (!append) { free(mouthKeys[idx]); mouthKeys[idx] = nullptr; mouthLen[idx] = 0; }
+  if (!n) return true;
+  uint32_t total = (uint32_t)mouthLen[idx] + n;
+  if (total > 8000) return false;
+  size_t bytes = total * sizeof(uint32_t);
+  uint32_t *k = (uint32_t *)heap_caps_realloc(mouthKeys[idx], bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (!k) k = (uint32_t *)realloc(mouthKeys[idx], bytes);
+  if (!k) return false;
+  memcpy(k + mouthLen[idx], keys, n * sizeof(uint32_t));
+  mouthKeys[idx] = k;
+  mouthLen[idx] = (uint16_t)total;
+  return true;
+}
+
+/** The mouth shape (1 + shape, 0: none yet) of track `idx` at `ms` from its clip's start. */
+static uint8_t mouthAt(uint8_t idx, int64_t ms) {
+  if (idx >= SHOW_MOUTHS || !mouthLen[idx] || ms < 0) return 0;
+  const uint32_t *k = mouthKeys[idx];
+  int lo = 0, hi = mouthLen[idx] - 1, found = -1;
+  while (lo <= hi) {
+    int mid = (lo + hi) / 2;
+    if ((int64_t)(k[mid] >> 4) <= ms) { found = mid; lo = mid + 1; } else hi = mid - 1;
+  }
+  return found < 0 ? 0 : (uint8_t)((k[found] & 15) + 1);
+}
 
 bool showAddCurve(const uint32_t *points, uint8_t n) {
   if (nCurves >= SHOW_CURVES || n == 0 || n > SHOW_CURVE_POINTS) return false;
@@ -69,6 +103,7 @@ uint8_t showTextCount() { return nTexts; }
 
 void showClear() {
   clearTexts();
+  clearMouths();
   nCurves = 0;
   free(segs);
   segs = nullptr;
@@ -189,6 +224,7 @@ bool showFrame(uint64_t upMs, FxCtx *ctx) {
       bri = (uint8_t)(((uint16_t)s.bri * showCurveLevel(curvePts[s.curve - 1], curveLen[s.curve - 1], u) + 127) / 255);
     }
     FxParams p = {s.fx, s.pal, bri, s.scl, s.rate, s.c1, s.c2, s.dx, s.dy, s.dz, s.hasDir, nullptr};
+    if (s.mouth && s.fx == FX_FACE) p.mouth = mouthAt(s.mouth - 1, clipMs);
     FxText tx;
     if (s.text && fxIsText(s.fx)) {
       tx.text = s.text <= nTexts ? texts[s.text - 1] : EMPTY;

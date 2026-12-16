@@ -18,7 +18,18 @@ export interface EffectInfo {
   usesText?: boolean;
   usesMedia?: boolean;
   usesTarget?: boolean;    // countdown: a date and time to count down to
+  /** Face: the scale is the expression (and outline), see faceScl. */
+  face?: boolean;
 }
+
+/** Face expressions, in the firmware's order (effects.cpp FACE_*). */
+export const FACE_EXPRESSIONS = ['Neutral', 'Happy', 'Sad', 'Surprised', 'Angry', 'Wink', 'Sleepy', 'Singing'];
+export const FX_FACE = 24;
+/** The scale value for a face: expression * 32, + 16 for an outline. */
+export const faceScl = (expr: number, outline: boolean) => Math.min(7, Math.max(0, expr)) * 32 + (outline ? 16 : 0) + 8;
+export const faceOf = (scl: number) => ({ expr: (scl >> 5) & 7, outline: !!((scl >> 4) & 1) });
+/** Switching to the face: a yellow face with dark features, smiling (the other effects' colours rarely suit it). */
+export function faceDefaults(l: { c1: number; c2: number; scl: number }) { l.c1 = 0xffb000; l.c2 = 0x000000; l.scl = faceScl(1, false); }
 
 /** Whether a direction setting applies to this effect (moving effects and camera effects). */
 export const hasDirSetting = (fx: number) => !!(fxInfo(fx)?.usesDirection || fxInfo(fx)?.usesView);
@@ -52,6 +63,8 @@ export const EFFECTS: EffectInfo[] = [
   fx(21, 'Radar', { scaleLabel: 'Trail', usesView: true }),
   fx(22, 'Tunnel', { scaleLabel: 'Rings', usesView: true }),
   fx(23, 'Checker', { usesPalette: false, usesColor1: true, usesColor2: true, scaleLabel: 'Square size', usesView: true }),
+  // A face on each prop (firmware with Face): expressions, a mouth that sings (a new shape each cycle)
+  fx(24, 'Face', { usesPalette: false, usesColor1: true, usesColor2: true, scaleLabel: 'Expression', usesView: true, face: true }),
 ];
 
 /**

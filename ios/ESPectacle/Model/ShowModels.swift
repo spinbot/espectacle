@@ -58,6 +58,7 @@ struct ShowClip: Codable, Identifiable, Equatable {
     var mediaTo: Double? = nil
     var target: Double? = nil       //   countdown to (ms since 1970); nil = next Christmas
     var curve: ClipCurve? = nil     // brightness over the clip or each cycle (edited on the website); nil = steady
+    var mouth: [[Double]]? = nil    // Face: the mouth track, [seconds from the clip's start, shape] (edited on the website)
 
     /// The direction as the firmware's unit vector, when this clip's effect moves and one is set.
     var dirVector: [Int]? {
@@ -133,6 +134,9 @@ struct Show: Codable, Identifiable, Equatable {
     var trimEnd: Double? = nil
     /// The music's volume, % (set on the website, for the server's speakers; kept here).
     var volume: Double? = nil
+    /// The song's lyrics for Face mouths (set on the website; kept here).
+    var lyrics: String? = nil
+    var lyricsOffset: Double? = nil
 }
 
 /// Everything needed to carry the project to another device.

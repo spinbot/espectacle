@@ -25,6 +25,8 @@ struct ShowSeg {
   // curveMode 1: over curveSpan ms from the clip's start (p0); 2: repeating every curveSpan ms.
   uint8_t  curve, curveMode;
   uint32_t curveSpan;
+  // Face mouth track (segments of 33 integers): 0 = none, else 1 + its index in the show's mouth tracks.
+  uint8_t  mouth;
 };
 
 bool     showBegin(uint32_t id, uint16_t count);   // allocate; stops any playback
@@ -38,6 +40,10 @@ uint8_t  showTextCount();
 #define  SHOW_CURVE_POINTS 8
 bool     showAddCurve(const uint32_t *points, uint8_t n);
 uint8_t  showCurveCount();
+// Face mouth tracks (POST /api/show/mouth, after the segments): keys (ms from the clip's start << 4) | mouth
+// shape, in time order. A track can come in several parts (append).
+#define  SHOW_MOUTHS 16
+bool     showAddMouth(uint8_t idx, const uint32_t *keys, uint16_t n, bool append);
 // A curve's level (0-255) at position u (0-65535): eased (smoothstep) between its points.
 uint8_t  showCurveLevel(const uint32_t *points, uint8_t n, uint16_t u);
 bool     showCommit();                             // checks the upload is complete

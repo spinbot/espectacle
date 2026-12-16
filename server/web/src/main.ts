@@ -3,7 +3,8 @@ import { Effects, FRAME_YARD } from './fx.js';
 import { YardView } from './yard.js';
 import { ShowEditor, renderShowList } from './showeditor.js';
 import { computeLayout, mapIsCurrent, yardFront, type Layout } from '../../shared/layout.js';
-import { EFFECTS, ALL_EFFECTS, PALETTES, rateFromSpeed, dirVector, hasDirSetting, fxInfo } from '../../shared/catalog.js';
+import { EFFECTS, ALL_EFFECTS, PALETTES, rateFromSpeed, dirVector, hasDirSetting, fxInfo, FX_FACE, faceDefaults } from '../../shared/catalog.js';
+import { faceFields } from './facefields.js';
 import type { AppData, LightState } from '../../shared/project.js';
 import { dirPicker, onDirArrow, onLookThrough, showDirArrow } from './dirpicker.js';
 import { renderPlants } from './plants.js';
@@ -329,6 +330,7 @@ function buildLookControls() {
     b.onclick = () => {
       // A direction of travel and a camera view mean different things: start afresh when switching.
       if (!!fxInfo(look.fx)?.usesView !== !!e.usesView) { look.dirYaw = null; look.dirPitch = null; }
+      if (e.id === FX_FACE && look.fx !== FX_FACE) faceDefaults(look);
       look.fx = e.id; lookChanged();
     };
     grid.appendChild(b);
@@ -404,6 +406,14 @@ function syncLookControls(keepDirPicker = false) {
   $<HTMLInputElement>('spd').value = String(look.spd);
   $<HTMLInputElement>('scl').value = String(look.scl);
   $('scl-label').textContent = e.scaleLabel ?? 'Scale';
+  // The face: its expression instead of the scale slider.
+  const faceRow = $('face-row');
+  $('scl-row').hidden = !!e.face;
+  faceRow.hidden = !e.face;
+  if (e.face && faceRow.dataset.scl !== String(look.scl)) {
+    faceRow.dataset.scl = String(look.scl);
+    faceFields(faceRow, look.scl, v => { look.scl = v; faceRow.dataset.scl = String(v); lookChanged(); });
+  }
   $('text-row').hidden = !e.usesText;
   $('text-row').firstChild!.textContent = e.usesTarget ? 'When it gets there, show ' : 'Text ';
   $<HTMLInputElement>('look-text').placeholder = e.usesTarget ? 'MERRY CHRISTMAS' : 'Merry Christmas';
