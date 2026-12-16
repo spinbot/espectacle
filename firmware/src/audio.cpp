@@ -94,7 +94,7 @@ static void push(int16_t s, bool forNext) {
 
 static bool openFetch(int which) {
   const Track &t = which == 0 ? cur : nxt;
-  int64_t from = which == 0 ? writePos + (int64_t)curIn : nextFrom;
+  int64_t from = which == 0 ? writePos + (int64_t)curIn : nextFrom + (int64_t)nextIn;
   if (from < 0) from = 0;
   String u = String(t.url) + (strchr(t.url, '?') ? "&" : "?") + "from=" + String((long)from);
   http.setReuse(false);
@@ -161,6 +161,7 @@ static void playTick() {
       cur = nxt; hasNext = false;
       curIn = nextIn; nextIn = 0; curEOF = nextEOF; nextEOF = false;
       writePos = nextFrom;
+      if (fetching == 1) fetching = 0;           // its download carries on, now as the current track's
     } else {
       hasCur = false;
       playingNow = false;

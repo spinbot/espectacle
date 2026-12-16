@@ -336,6 +336,7 @@ export class Scheduler {
   private async rejoin(data: AppData) {
     const cur = this.current;
     const back = data.controllers.filter(c => this.controllers.status.has(c.id) && !this.online.has(c.id));
+    const lit = (c: (typeof back)[number]) => c.strings.some(s => s.count > 0);
     this.online = new Set(data.controllers.filter(c => this.controllers.status.has(c.id)).map(c => c.id));
     if (!cur || !back.length || cur.endsAt - Date.now() <= 3000 || cur.stream) return;   // (streamed: they get the frames anyway)
     const layout = computeLayout(data);
@@ -345,8 +346,10 @@ export class Scheduler {
         await this.sendGeometry(c.id, c.host, layout);
         const up = this.uploadFor(c.id, cur);
         if (cur.scene) await request(c.host, 'POST', '/api/state', { ...this.controllers.stateBody(data.state), keepZones: true }, 3000);
-        await this.load(c.id, c.host, up);
-        await this.play(c.host, up.id, cur.t0, cur.scene);
+        if (lit(c)) {
+          await this.load(c.id, c.host, up);
+          await this.play(c.host, up.id, cur.t0, cur.scene);
+        }
         if (!cur.scene && cur.show.audioFile && this.controllers.status.get(c.id)?.speaker) void this.deviceAudioStart(cur.show.audioFile, cur.t0, false, [c.id]);
         console.log(`scheduler: ${c.name} joined "${cur.show.name}"`);
       } catch (e) {
@@ -552,7 +555,8 @@ export class Scheduler {
     const old = stream ? [] : online.filter(c => !fwAtLeast(this.controllers.status.get(c.id)?.fw, needs[0], needs[1]));
     this.message = old.length ? `${old.map(c => c.name).join(', ')} need${old.length === 1 ? 's' : ''} firmware ${needs.join('.')} or later for "${show.name}".` : null;
     if (show.stream && !stream && !opts.scene) this.message = `${this.message ?? ''} "${show.name}" can't be streamed (the server's effects didn't load): loading it onto the controllers instead.`.trim();
-    const ready = online.filter(c => !old.includes(c));
+    // (A controller with no LEDs, only a speaker, gets no show: just its music below.)
+    const ready = online.filter(c => !old.includes(c) && c.strings.some(s => s.count > 0));
     // Controllers with their own speaker play the music too (alongside any Home Assistant speaker).
     const devSpeakers = !opts.scene && show.audioFile && this.pcm ? online.filter(c => this.controllers.status.get(c.id)?.speaker) : [];
     if (devSpeakers.length) void this.pcm!.ensure(show.audioFile!).catch(() => {});      // (decoded while the show loads)

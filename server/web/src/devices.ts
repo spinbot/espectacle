@@ -164,7 +164,7 @@ export function renderDevices(box: HTMLElement) {
         <div class="facts">
           <span>Firmware <b>${esc(i.fw ?? '–')}</b></span>
           <span>${esc(i.board && i.board !== 'unknown' ? i.board : i.chip ?? '–')}${i.psram ? ` · ${Math.round(i.psram / 1048576)} MB PSRAM` : ''}</span>
-          <span>${d.leds} LEDs on ${d.strings.length} string${d.strings.length === 1 ? '' : 's'} (GPIO ${d.strings.map(s => s.pin).join(', ')})</span>
+          <span>${d.strings.length ? `${d.leds} LEDs on ${d.strings.length} string${d.strings.length === 1 ? '' : 's'} (GPIO ${d.strings.map(s => s.pin).join(', ')})` : 'No LEDs (speaker only)'}</span>
           ${d.online ? `<span>WiFi ${i.ap ? 'setup hotspot' : `${esc(i.ssid ?? '')} ${i.rssi ?? ''} dBm`}</span><span>Up ${uptime(i.up ?? 0)}</span>` : '<span>Not responding</span>'}
           ${i.playing ? '<span>Playing a show</span>' : ''}
           ${i.speaker ? `<span>Speaker on GPIO ${i.speaker.bclk}, ${i.speaker.lrc}, ${i.speaker.din}${i.speaker.playing ? ' · playing' : ''}</span>` : ''}
@@ -267,7 +267,7 @@ export function renderDevices(box: HTMLElement) {
         <label class="field">GPIO <select data-s="pin">${pins.map(p => `<option value="${p}" ${p === s.pin ? 'selected' : ''}>${p}</option>`).join('')}</select></label>
         <label class="field">LEDs <input data-s="count" type="number" min="1" max="1500" inputmode="numeric" value="${s.count}"></label>
         <label class="field">Colour order <select data-s="order">${ORDERS.map(o => `<option ${o === s.order ? 'selected' : ''}>${o}</option>`).join('')}</select></label>
-        <button data-s-del class="secondary" title="Remove string ${k + 1}" aria-label="Remove string ${k + 1}" ${dr.strings.length < 2 ? 'disabled' : ''}>✕</button>
+        <button data-s-del class="secondary" title="Remove string ${k + 1}" aria-label="Remove string ${k + 1}" ${dr.strings.length < 2 && !dr.speaker.on ? 'disabled' : ''}>✕</button>
         <label class="field off">Bit speed <select data-s="khz">${[...new Set([...SPEEDS.map(x => x[0]), s.khz])].map(v => `<option value="${v}" ${v === s.khz ? 'selected' : ''}>${esc(SPEEDS.find(x => x[0] === v)?.[1] ?? `${v} kHz`)}</option>`).join('')}</select></label>
         <label class="field off">Always off <span class="sub">${s.off.length ? `${offCount(s)} LEDs` : ''}</span>
           <input data-s="off" placeholder="none - e.g. 1-30, 100-120" value="${esc(s.offText)}" autocomplete="off"></label>
@@ -281,7 +281,7 @@ export function renderDevices(box: HTMLElement) {
       <div class="title"><span class="dot ${d.online ? 'on' : ''}"></span><b>Set up ${esc(d.name)}</b><span class="sub">${esc(d.host)}</span></div>
       <label class="field">Name <input data-s="name" maxlength="31" value="${esc(dr.name)}"></label>
       <div class="strings-head"><span>LED strings</span><span class="sub" data-s-total></span></div>
-      <div class="srows">${rows}</div>
+      <div class="srows">${rows || '<p class="sub">None: this controller is only a speaker.</p>'}</div>
       ${offNote}${khzNote}
       ${dr.strings.length < 4 ? '<button data-s-add class="secondary">+ String</button>' : ''}
       ${i.audio ? `<div class="strings-head"><span>Speaker</span><span class="sub">${i.speaker ? (i.speaker.ready ? (i.speaker.playing ? 'playing' : 'ready') : '<span class="warn">not starting: check the pins</span>') : ''}</span></div>
@@ -325,6 +325,7 @@ export function renderDevices(box: HTMLElement) {
       card.querySelector('[data-s-total]')!.textContent = `${total} of ${max} LEDs`;
       return !dr.name.trim() ? 'Give the controller a name.'
         : new Set(pins).size !== pins.length ? 'Two strings use the same GPIO pin; each needs its own.'
+        : !dr.strings.length && !sp.on ? 'Add an LED string, or set up a speaker.'
         : new Set(spPins).size !== spPins.length ? 'The speaker needs three different GPIO pins.'
         : spPins.some(p => pins.includes(p)) ? 'A speaker pin is also an LED string\'s pin.'
         : dr.strings.some(s => !(s.count >= 1)) ? 'Each string needs at least 1 LED.'

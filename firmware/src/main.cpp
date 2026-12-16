@@ -264,7 +264,6 @@ static void handleConfig() {
       if (khz < 400 || khz > 800) return sendErr(400, "bit speed must be 400-800 kHz");
       c.khz = khz == 800 ? 0 : khz;
     }
-    if (n.nStrings == 0) return sendErr(400, "at least one string required");
   }
   // "speaker": {"bclk", "lrc", "din", "vol"} - an I2S amplifier (MAX98357A); false or {"on": false}: none.
   if ((d["speaker"].is<bool>() && !d["speaker"].as<bool>()) || (d["speaker"].is<JsonObject>() && d["speaker"]["on"].is<bool>() && !d["speaker"]["on"].as<bool>())) {
@@ -282,6 +281,8 @@ static void handleConfig() {
       if (sp == n.speaker.bclk || sp == n.speaker.lrc || sp == n.speaker.din) return sendErr(400, "a speaker pin is also an LED string's pin");
     }
   }
+  // No LEDs at all only for a speaker on its own.
+  if (n.nStrings == 0 && !n.speaker.on) return sendErr(400, "at least one string required (or a speaker)");
   bool speakerChanged = memcmp(&n.speaker, &cfg.speaker, sizeof(cfg.speaker)) != 0;
 
   bool stringsChanged = n.nStrings != cfg.nStrings ||

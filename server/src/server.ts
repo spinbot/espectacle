@@ -267,13 +267,14 @@ export function makeApp() {
     }) : [];
     const maxMilliamps = Math.max(0, Math.min(60000, Math.round(Number(b.maxMilliamps) || 0)));
     if (!name) { res.status(400).json({ error: 'give it a name' }); return; }
-    if (!strings.length || strings.length > 4) { res.status(400).json({ error: 'between 1 and 4 strings' }); return; }
+    // An I2S speaker on the controller (MAX98357A): false removes it, missing leaves it as it is.
+    const sp = b.speaker;
+    const speaker = sp === false ? false : sp && typeof sp === 'object'
+      ? { bclk: Math.round(Number(sp.bclk)), lrc: Math.round(Number(sp.lrc)), din: Math.round(Number(sp.din)), vol: Math.max(0, Math.min(100, Math.round(Number(sp.vol) || 0))) }
+      : undefined;
+    // (No LED strings: only a speaker on its own.)
+    if ((!strings.length && !speaker) || strings.length > 4) { res.status(400).json({ error: strings.length ? 'at most 4 strings' : 'at least 1 LED string, or a speaker' }); return; }
     try {
-      // An I2S speaker on the controller (MAX98357A): false removes it, missing leaves it as it is.
-      const sp = b.speaker;
-      const speaker = sp === false ? false : sp && typeof sp === 'object'
-        ? { bclk: Math.round(Number(sp.bclk)), lrc: Math.round(Number(sp.lrc)), din: Math.round(Number(sp.din)), vol: Math.max(0, Math.min(100, Math.round(Number(sp.vol) || 0))) }
-        : undefined;
       const info = await request(c.host, 'POST', '/api/config', { name, maxMilliamps, strings, ...(speaker !== undefined ? { speaker } : {}) }, 8000);
       if (info && typeof info === 'object') controllers.status.set(c.id, info as Record<string, unknown>);
       const fresh = storage.get();
