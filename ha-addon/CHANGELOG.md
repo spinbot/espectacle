@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.16.19
 
 - Face mouth track: Fill from the lyrics – add the song's lyrics in Show settings → Lyrics (Find lyrics looks them up on lrclib.net, with line times for many songs, or paste them) and the words are spelled out as mouth shapes on the notes sung in each line. A timing setting moves them if they're early or late.
 - Face mouth track: Fill from the music – the mouth opens and closes with the singing over the clip (louder opens wider; bright sounds pick ee/ah, dark ones oh/oo), with a sensitivity setting. No lyrics needed.
