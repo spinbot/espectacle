@@ -94,7 +94,12 @@ export interface Show {
   /** Trimmed: the part of the timeline (seconds, the music's time) that plays. Null: from 0 / to the end. */
   trimStart?: number | null;
   trimEnd?: number | null;
+  /** The music's volume, % (100: as it is; up to 200 boosts a quiet song). */
+  volume?: number | null;
 }
+
+/** A show's music volume as a gain (1 = as it is). */
+export const showGain = (s: Pick<Show, 'volume'>) => Math.min(200, Math.max(0, s.volume ?? 100)) / 100;
 
 /** The part of a show that plays, in seconds of its timeline (and of its music). */
 export function showSpan(s: Pick<Show, 'duration' | 'trimStart' | 'trimEnd'>): { start: number; end: number; length: number } {
@@ -143,7 +148,7 @@ export function normaliseShow(s: Partial<Show> & { id: UUID }): Show {
   return {
     id: s.id, name: s.name ?? 'Show', audioFile: s.audioFile ?? null, audioName: s.audioName ?? null,
     duration: s.duration ?? 60, bpm: s.bpm ?? null, beatOffset: s.beatOffset ?? 0, latencyMs: s.latencyMs ?? 0,
-    stream: s.stream ?? false, trimStart: s.trimStart ?? null, trimEnd: s.trimEnd ?? null,
+    stream: s.stream ?? false, trimStart: s.trimStart ?? null, trimEnd: s.trimEnd ?? null, volume: s.volume ?? null,
     tracks: (s.tracks ?? []).map(t => ({
       id: t.id ?? uuid(), targets: t.targets ?? [], together: t.together ?? false, muted: t.muted ?? false,
       clips: (t.clips ?? []).map(c => ({ ...newClip(c.start ?? 0, c.duration ?? 1), ...c })),

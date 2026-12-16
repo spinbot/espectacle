@@ -4,7 +4,7 @@ import { Timeline, clock, LANE_H, RULER_H, WAVE_H, type Selection } from './time
 import { MusicPlayer, analyse, ENVELOPE_RATE, type Analysis } from './audio.js';
 import { songMap } from '../../shared/songmap.js';
 import type { ZoneFrame } from './fx.js';
-import { compileShow, activeSegments, segmentBri, showSpan, newTrack, normaliseShow, uuid, type Show, type ShowClip, type ShowTrack, type Segment } from '../../shared/show.js';
+import { compileShow, activeSegments, segmentBri, showGain, showSpan, newTrack, normaliseShow, uuid, type Show, type ShowClip, type ShowTrack, type Segment } from '../../shared/show.js';
 import { showDirArrow } from './dirpicker.js';
 import { lookFields } from './lookfields.js';
 import { curveEditor } from './curve.js';
@@ -207,6 +207,7 @@ export class ShowEditor {
     // Outside the trimmed part: from its start.
     const sp = showSpan(this.show);
     if (this.timeline.position < sp.start - 0.01 || this.timeline.position >= sp.end - 0.05) this.timeline.setPosition(sp.start);
+    this.music.volume = showGain(this.show);
     this.music.play(this.timeline.position);
     this.playing = true;
     $('#t-play', this.pane).textContent = '❚❚';
@@ -279,8 +280,9 @@ export class ShowEditor {
   private renderLabels() {
     const box = $('.tl-labels', this.pane);
     const d = this.host.data();
-    box.innerHTML = `<div class="tl-label head" style="height:${RULER_H}px">Time</div>
-      <div class="tl-label head" style="height:${WAVE_H}px">${esc(this.show.audioName ?? 'No music')}</div>`;
+    // (These two stay at the top as the tracks scroll, like the ruler and the music beside them.)
+    box.innerHTML = `<div class="tl-label head stick" style="height:${RULER_H}px;top:0">Time</div>
+      <div class="tl-label head stick" style="height:${WAVE_H}px;top:${RULER_H}px">${esc(this.show.audioName ?? 'No music')}</div>`;
     this.show.tracks.forEach(t => {
       const div = document.createElement('div');
       div.className = 'tl-label track' + (this.timeline.selection?.track === t.id && !this.timeline.selection.clip ? ' sel' : '');
@@ -492,6 +494,9 @@ export class ShowEditor {
       <div class="row"><button id="s-half">Half</button><button id="s-double">Double</button><button id="s-detect" ${this.analysedBpm?.bpm ? '' : 'disabled'}>Detect</button><button id="s-here">Beat at playhead</button></div>
       <label class="slider">Lights delay: <span id="s-latv">${Math.round(s.latencyMs)}</span> ms <input id="s-lat" type="range" min="-500" max="500" step="10" value="${s.latencyMs}"></label>
       <p class="hint">Lights delay is used when the show plays on the real lights from the app.</p>
+      <label class="slider">Music volume: <span id="s-volv">${Math.round(s.volume ?? 100)}</span>% <input id="s-vol" type="range" min="0" max="200" step="5" value="${Math.round(s.volume ?? 100)}"></label>
+      <p class="hint">For this show's song on every speaker (Home Assistant and the controllers'), and here. Over 100% boosts a quiet song
+        (a limiter keeps it from distorting).</p>
       <h2>Trim</h2>
       <div class="row"><label class="field">Start at (s) <input id="s-tstart" type="number" min="0" step="0.1" value="${s.trimStart != null ? s.trimStart.toFixed(1) : ''}" placeholder="0"></label>
       <label class="field">End at (s) <input id="s-tend" type="number" min="0" step="0.1" value="${s.trimEnd != null ? s.trimEnd.toFixed(1) : ''}" placeholder="${s.duration.toFixed(1)}"></label></div>
@@ -520,6 +525,9 @@ export class ShowEditor {
       const t = this.timeline.position;
       s.beatOffset = s.bpm ? t % (60 / s.bpm) : t;
     }, true);
+    const vol = $<HTMLInputElement>('#s-vol', box);
+    vol.oninput = () => { $('#s-volv', box).textContent = vol.value; this.music.volume = Number(vol.value) / 100; };
+    vol.onchange = () => edit(() => { const v = Number(vol.value); s.volume = v === 100 ? null : v; });
     const trim = (k: 'trimStart' | 'trimEnd', v: number | null) => edit(() => {
       s[k] = v == null || !Number.isFinite(v) ? null : Math.min(Math.max(0, Math.round(v * 20) / 20), s.duration);
       if (s.trimStart != null && s.trimEnd != null && s.trimEnd - s.trimStart < 0.5) s[k === 'trimStart' ? 'trimEnd' : 'trimStart'] = null;

@@ -113,10 +113,11 @@ export function makeApp() {
     let file: string;
     try { file = storage.audioPath(req.params.name); } catch { res.status(400).end(); return; }
     if (!speakers.verify(req.params.sig, req.params.name)) { res.status(403).end(); return; }
-    // ?from=&to= (seconds): just that part, for a trimmed show.
-    const from = Number(req.query.from), to = Number(req.query.to);
-    if (req.query.from != null && from >= 0 && to > from) {
-      pcm.trimmed(req.params.name, from, to)
+    // ?from=&to= (seconds): just that part, for a trimmed show; ?g= (%): at that volume.
+    const from = Number(req.query.from), to = Number(req.query.to), g = Number(req.query.g);
+    const trim = req.query.from != null && from >= 0 && to > from, gain = g > 0 && g <= 200 && g !== 100 ? g / 100 : 1;
+    if (trim || gain !== 1) {
+      pcm.trimmed(req.params.name, trim ? from : 0, trim ? to : null, gain)
         .then(f => res.sendFile(f, err => { if (err && !res.headersSent) res.status(404).end(); }))
         .catch(e => { console.error('music:', (e as Error).message); if (!res.headersSent) res.status(404).end(); });
       return;
@@ -128,7 +129,8 @@ export function makeApp() {
   app.get('/pcm/:sig/:name', async (req, res) => {
     try { storage.audioPath(req.params.name); } catch { res.status(400).end(); return; }
     if (!speakers.verify(req.params.sig, req.params.name)) { res.status(403).end(); return; }
-    try { await pcm.send(req.params.name, Number(req.query.from) || 0, res); }
+    const g = Number(req.query.g);
+    try { await pcm.send(req.params.name, Number(req.query.from) || 0, res, g > 0 && g <= 200 ? g / 100 : 1); }
     catch (e) { console.error('pcm:', (e as Error).message); if (!res.headersSent) res.status(404).end(); }
   });
 

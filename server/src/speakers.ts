@@ -70,20 +70,22 @@ export class Speakers {
   }
 
   /** The address a controller's own speaker fetches the song from, as PCM (pcm.ts); it adds ?from=<sample>. */
-  pcmLink(file: string): string {
+  pcmLink(file: string, gain = 1): string {
     const base = this.settings.get().build.serverUrl.replace(/\/+$/, '');
     if (!base) throw new Error('set this server\'s address (Settings → Firmware builds) so the controllers\' speakers can fetch the music');
-    return `${base}/pcm/${this.sign(file)}/${encodeURIComponent(file)}`;
+    return `${base}/pcm/${this.sign(file)}/${encodeURIComponent(file)}${gain !== 1 ? `?g=${Math.round(gain * 100)}` : ''}`;
   }
 
   /**
    * Starts the song on the speaker and waits until it is playing. Returns the server-clock time (ms) of
    * the song's 0:00 as the speaker plays it (with what zero() needs to check it again later), or throws.
    */
-  async play(file: string, trim?: { start: number; end: number } | null): Promise<{ zero: number; url: string; asked: number }> {
+  async play(file: string, trim?: { start: number; end: number } | null, gain = 1): Promise<{ zero: number; url: string; asked: number }> {
     const m = this.settings.get().music;
-    // A trimmed show: the speaker gets just that part of the song (cut by the server, see Pcm.trimmed).
-    const url = this.link(file) + (trim ? `?from=${trim.start.toFixed(2)}&to=${trim.end.toFixed(2)}` : '');
+    // A trimmed show, or one with its own volume: the speaker gets that part of the song at that volume
+    // (made by the server, see Pcm.trimmed).
+    const q = [trim ? `from=${trim.start.toFixed(2)}&to=${trim.end.toFixed(2)}` : '', gain !== 1 ? `g=${Math.round(gain * 100)}` : ''].filter(Boolean).join('&');
+    const url = this.link(file) + (q ? `?${q}` : '');
     if (m.volume >= 0) await this.call('POST', '/services/media_player/volume_set', { entity_id: m.entity, volume_level: Math.min(m.volume, 100) / 100 }).catch(() => {});
     // Play it once: a speaker left on repeat (e.g. by an earlier cast) would loop the song after the lights stop.
     await this.call('POST', '/services/media_player/repeat_set', { entity_id: m.entity, repeat: 'off' }, 4000).catch(() => {});

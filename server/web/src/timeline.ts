@@ -40,7 +40,13 @@ export class Timeline {
     this.canvas.addEventListener('pointermove', e => this.move(e));
     this.canvas.addEventListener('pointerup', e => this.up(e));
     this.canvas.addEventListener('wheel', e => this.wheel(e), { passive: false });
+    // The ruler and the music stay at the top as the tracks scroll.
+    queueMicrotask(() => this.scroller?.addEventListener('scroll', () => this.draw(), { passive: true }));
   }
+
+  /** What scrolls the tracks up and down (the editor's body), and how far it is scrolled. */
+  private get scroller() { return this.holder.parentElement; }
+  private get top() { return Math.max(0, Math.min(this.scroller?.scrollTop ?? 0, this.height - RULER_H - WAVE_H)); }
 
   get width() { return this.holder.clientWidth; }
   get height() { return RULER_H + WAVE_H + this.host.show().tracks.length * LANE_H; }
@@ -106,7 +112,48 @@ export class Timeline {
       }
     }
 
+    // Lanes and clips.
+    show.tracks.forEach((track, i) => {
+      const y = RULER_H + WAVE_H + i * LANE_H;
+      g.fillStyle = i % 2 ? 'rgba(255,255,255,0.025)' : 'rgba(255,255,255,0.045)';
+      g.fillRect(0, y, w, LANE_H);
+      g.fillStyle = '#1f2937';
+      g.fillRect(0, y + LANE_H - 1, w, 1);
+      for (const c of track.clips) {
+        const x0 = this.x(c.start), x1 = this.x(c.start + c.duration);
+        if (x1 < 0 || x0 > w) continue;
+        this.drawClip(c, x0, Math.max(x1, x0 + 6), y + 5, LANE_H - 10, track.muted,
+          this.selection?.clip === c.id);
+      }
+      if (this.selection && !this.selection.clip && this.selection.track === track.id) {
+        g.strokeStyle = 'rgba(34,197,94,0.6)';
+        g.strokeRect(0.5, y + 0.5, w - 1, LANE_H - 2);
+      }
+    });
+
+    this.drawTrim(show, w, 0, h);
+    // The ruler and the music on top, where the editor is scrolled to: always in view however many tracks.
+    const top = this.top;
+    g.save();
+    g.translate(0, top);
+    this.drawHeader(show, w, t0, t1);
+    this.drawTrim(show, w, 0, RULER_H + WAVE_H);
+    g.restore();
+    g.fillStyle = 'rgba(0,0,0,0.35)';                  // (a shadow under it when tracks are scrolled under)
+    if (top > 0) g.fillRect(0, top + RULER_H + WAVE_H, w, 2);
+
+    // Playhead (over the header too).
+    g.fillStyle = '#ef4444';
+    g.fillRect(Math.round(this.x(this.position)) - 1, 0, 2, h);
+  }
+
+  /** The ruler and the music's waveform (drawn at the top of the visible area). */
+  private drawHeader(show: Show, w: number, t0: number, t1: number) {
+    const g = this.ctx;
+    g.fillStyle = '#0d1320';
+    g.fillRect(0, 0, w, RULER_H + WAVE_H);
     // Ruler.
+    const h = RULER_H + WAVE_H;
     g.fillStyle = '#111827';
     g.fillRect(0, 0, w, RULER_H);
     const step = [0.5, 1, 2, 5, 10, 15, 30, 60, 120].find(s => s * this.pps >= 64) ?? 300;
@@ -143,43 +190,20 @@ export class Timeline {
       g.fillText(show.audioFile ? 'Loading music…' : 'No music – choose some in the show settings', 10, wy + WAVE_H / 2 - 6);
     }
 
-    // Lanes and clips.
-    show.tracks.forEach((track, i) => {
-      const y = RULER_H + WAVE_H + i * LANE_H;
-      g.fillStyle = i % 2 ? 'rgba(255,255,255,0.025)' : 'rgba(255,255,255,0.045)';
-      g.fillRect(0, y, w, LANE_H);
-      g.fillStyle = '#1f2937';
-      g.fillRect(0, y + LANE_H - 1, w, 1);
-      for (const c of track.clips) {
-        const x0 = this.x(c.start), x1 = this.x(c.start + c.duration);
-        if (x1 < 0 || x0 > w) continue;
-        this.drawClip(c, x0, Math.max(x1, x0 + 6), y + 5, LANE_H - 10, track.muted,
-          this.selection?.clip === c.id);
-      }
-      if (this.selection && !this.selection.clip && this.selection.track === track.id) {
-        g.strokeStyle = 'rgba(34,197,94,0.6)';
-        g.strokeRect(0.5, y + 0.5, w - 1, LANE_H - 2);
-      }
-    });
-
-    this.drawTrim(show, w, h);
-
-    // Playhead.
-    g.fillStyle = '#ef4444';
-    g.fillRect(Math.round(this.x(this.position)) - 1, 0, 2, h);
   }
 
   /** The trimmed part: the rest shaded, a green start marker and a red end marker (handles on the ruler). */
-  private drawTrim(show: Show, w: number, h: number) {
+  private drawTrim(show: Show, w: number, y0: number, h: number) {
     if (!show.duration) return;
     const g = this.ctx, sp = showSpan(show);
     const xs = Math.round(this.x(sp.start)), xe = Math.round(this.x(sp.end));
+    const ys = Math.max(y0, RULER_H);
     g.fillStyle = 'rgba(2,6,23,0.55)';
-    if (xs > 0) g.fillRect(0, RULER_H, Math.min(xs, w), h - RULER_H);
-    if (xe < w) g.fillRect(Math.max(xe, 0), RULER_H, w - Math.max(xe, 0), h - RULER_H);
+    if (xs > 0) g.fillRect(0, ys, Math.min(xs, w), h - ys);
+    if (xe < w) g.fillRect(Math.max(xe, 0), ys, w - Math.max(xe, 0), h - ys);
     const marker = (x: number, col: string, right: boolean) => {
       g.fillStyle = col;
-      g.fillRect(x - 1, 0, 2, h);
+      g.fillRect(x - 1, y0, 2, h - y0);
       g.beginPath();
       g.moveTo(x, 0); g.lineTo(x + (right ? -10 : 10), 0); g.lineTo(x, 14); g.closePath();
       g.fill();
@@ -257,8 +281,10 @@ export class Timeline {
     const r = this.canvas.getBoundingClientRect();
     const x = e.clientX - r.left, y = e.clientY - r.top;
     const show = this.host.show();
+    // hy: where in the header (ruler and music, at the top of what's visible); Infinity below it.
+    const hy = y - this.top < RULER_H + WAVE_H ? y - this.top : Infinity;
     const lane = Math.floor((y - RULER_H - WAVE_H) / LANE_H);
-    const track = y >= RULER_H + WAVE_H ? show.tracks[lane] : undefined;
+    const track = hy === Infinity && y >= RULER_H + WAVE_H ? show.tracks[lane] : undefined;
     let clip: ShowClip | undefined, edge = false;
     if (track) {
       for (const c of track.clips) {
@@ -266,18 +292,18 @@ export class Timeline {
         if (x >= x0 && x <= x1) { clip = c; edge = x1 - x <= HANDLE; }
       }
     }
-    return { x, y, track, clip, edge };
+    return { x, y, hy, track, clip, edge };
   }
 
   private down(e: PointerEvent) {
     const h = this.hit(e);
     this.canvas.setPointerCapture(e.pointerId);
-    const trim = this.trimAt(h.x, h.y);
+    const trim = this.trimAt(h.x, h.hy);
     if (trim) {
       this.drag = { mode: trim, track: undefined!, x0: h.x, y0: h.y, start: 0, duration: 0, moved: false };
       return;
     }
-    if (h.y < RULER_H + WAVE_H) {
+    if (h.hy < RULER_H + WAVE_H) {
       this.drag = { mode: 'seek', track: undefined!, x0: h.x, y0: h.y, start: 0, duration: 0, moved: false };
       this.host.seek(Math.max(0, this.t(h.x)));
       return;
@@ -295,7 +321,7 @@ export class Timeline {
   private move(e: PointerEvent) {
     const h = this.hit(e);
     if (!this.drag) {
-      this.canvas.style.cursor = this.trimAt(h.x, h.y) ? 'ew-resize' : h.clip ? (h.edge ? 'ew-resize' : 'grab') : h.y < RULER_H + WAVE_H ? 'pointer' : 'copy';
+      this.canvas.style.cursor = this.trimAt(h.x, h.hy) ? 'ew-resize' : h.clip ? (h.edge ? 'ew-resize' : 'grab') : h.hy < RULER_H + WAVE_H ? 'pointer' : 'copy';
       return;
     }
     const d = this.drag;

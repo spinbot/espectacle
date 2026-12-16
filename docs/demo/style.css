@@ -131,6 +131,7 @@ input[type=color] { width: 40px; height: 28px; border: none; background: none; p
 .tl-canvas canvas { display: block; touch-action: none; }
 .tl-label { display: flex; align-items: center; gap: 6px; padding: 0 8px; font-size: 12px; border-bottom: 1px solid #1f2937; overflow: hidden; cursor: pointer; }
 .tl-label.head { color: var(--muted); cursor: default; font-size: 11px; }
+.tl-label.stick { position: sticky; z-index: 1; background: var(--panel); }
 .tl-label.sel { background: #12331f; }
 .tl-label small { color: var(--muted); }
 .chip { width: 9px; height: 9px; border-radius: 50%; flex: none; display: inline-block; }

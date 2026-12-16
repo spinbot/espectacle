@@ -5,6 +5,7 @@ import { spawn } from 'child_process';
 import { createReadStream, existsSync, promises as fs } from 'fs';
 import path from 'path';
 import type { Response } from 'express';
+import { Transform } from 'stream';
 
 export const PCM_RATE = 22050;
 
@@ -35,10 +36,13 @@ export class Pcm {
     return out;
   }
 
-  /** Part of a song (from–to seconds) as an MP3, cut once and kept, for a trimmed show on a Home Assistant speaker. */
-  async trimmed(name: string, from: number, to: number): Promise<string> {
+  /**
+   * Part of a song (from–to seconds; to null: the end) at a volume (gain, 1 = as it is) as an MP3, made once and
+   * kept, for a trimmed or louder/quieter show on a Home Assistant speaker.
+   */
+  async trimmed(name: string, from: number, to: number | null, gain = 1): Promise<string> {
     const src = this.audioPath(name);
-    const out = path.join(this.dir, `${name}.${from.toFixed(2)}-${to.toFixed(2)}.mp3`);
+    const out = path.join(this.dir, `${name}.${from.toFixed(2)}-${to != null ? to.toFixed(2) : 'end'}.${Math.round(gain * 100)}.mp3`);
     const [a, b] = await Promise.all([fs.stat(src), fs.stat(out).catch(() => null)]);
     if (b && b.mtimeMs >= a.mtimeMs && b.size > 0) return out;
     let p = this.busy.get(out);
@@ -46,7 +50,8 @@ export class Pcm {
       p = (async () => {
         await fs.mkdir(this.dir, { recursive: true });
         const tmp = `${out}.tmp.mp3`;
-        await ffmpeg(['-v', 'error', '-y', '-ss', from.toFixed(3), '-to', to.toFixed(3), '-i', src, '-vn', '-c:a', 'libmp3lame', '-q:a', '2', tmp]);
+        await ffmpeg(['-v', 'error', '-y', '-ss', from.toFixed(3), ...(to != null ? ['-to', to.toFixed(3)] : []), '-i', src, '-vn',
+          ...(gain !== 1 ? ['-af', `volume=${gain.toFixed(2)},alimiter=limit=0.97`] : []), '-c:a', 'libmp3lame', '-q:a', '2', tmp]);
         await fs.rename(tmp, out);
         return out;
       })().finally(() => this.busy.delete(out));
@@ -55,8 +60,11 @@ export class Pcm {
     return p;
   }
 
-  /** Sends the PCM from sample `from` on (with its length, so the controller knows when it has it all). */
-  async send(name: string, from: number, res: Response) {
+  /**
+   * Sends the PCM from sample `from` on (with its length, so the controller knows when it has it all), at a
+   * volume (gain, 1 = as it is; louder is clipped at full scale).
+   */
+  async send(name: string, from: number, res: Response, gain = 1) {
     const file = await this.ensure(name);
     if (!existsSync(file)) { res.status(404).end(); return; }
     const size = (await fs.stat(file)).size;
@@ -65,7 +73,21 @@ export class Pcm {
     res.setHeader('Content-Length', String(size - start));
     res.setHeader('Cache-Control', 'no-store');
     if (start >= size) { res.end(); return; }
-    createReadStream(file, { start }).pipe(res);
+    const read = createReadStream(file, { start });
+    if (gain === 1) { read.pipe(res); return; }
+    let odd: number | null = null;
+    read.pipe(new Transform({
+      transform(chunk: Buffer, _enc, done) {
+        // (a byte left over from the last chunk goes first)
+        const b = odd != null ? Buffer.concat([Buffer.from([odd]), chunk]) : chunk;
+        const n = b.length & ~1;
+        odd = b.length > n ? b[n] : null;
+        const out = Buffer.allocUnsafe(n);
+        for (let i = 0; i < n; i += 2) out.writeInt16LE(Math.max(-32768, Math.min(32767, Math.round(b.readInt16LE(i) * gain))), i);
+        done(null, out);
+      },
+      flush(done) { done(null, odd != null ? Buffer.from([odd]) : null); },
+    })).pipe(res);
   }
 }
 

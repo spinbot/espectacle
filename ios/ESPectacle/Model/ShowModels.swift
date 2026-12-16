@@ -131,6 +131,8 @@ struct Show: Codable, Identifiable, Equatable {
     /// Trimmed on the website: the part of the timeline (seconds) the server plays. Kept here; the app plays it all.
     var trimStart: Double? = nil
     var trimEnd: Double? = nil
+    /// The music's volume, % (set on the website, for the server's speakers; kept here).
+    var volume: Double? = nil
 }
 
 /// Everything needed to carry the project to another device.

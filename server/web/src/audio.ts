@@ -76,7 +76,18 @@ export class MusicPlayer {
   readonly ctx = new AudioContext();
   private source?: AudioBufferSourceNode;
   private startedAt = 0;                    // ctx time at which show time 0 would have played
+  private gain = this.ctx.createGain();     // the show's volume (can boost above 1)
   buffer?: AudioBuffer;
+
+  constructor() {
+    // A limiter after the gain, so a boosted song is louder without crackling.
+    const limit = this.ctx.createDynamicsCompressor();
+    limit.threshold.value = -1; limit.knee.value = 0; limit.ratio.value = 20; limit.attack.value = 0.003; limit.release.value = 0.1;
+    this.gain.connect(limit).connect(this.ctx.destination);
+  }
+
+  /** 1 = as it is. */
+  set volume(v: number) { this.gain.gain.value = v; }
   playing = false;
 
   async load(bytes: ArrayBuffer) {
@@ -92,7 +103,7 @@ export class MusicPlayer {
     if (this.buffer && from < this.buffer.duration) {
       const s = this.ctx.createBufferSource();
       s.buffer = this.buffer;
-      s.connect(this.ctx.destination);
+      s.connect(this.gain);
       s.start(when, from);
       this.source = s;
     }

@@ -6,7 +6,7 @@
 // the lights up with where the speaker says the song is.
 import type { AppData } from '../shared/project.js';
 import { computeLayout, zoneOfPlantAt, type Layout } from '../shared/layout.js';
-import { compileShow, normaliseShow, showSpan, showsOf, trimSegments, type Show, type Segment } from '../shared/show.js';
+import { compileShow, normaliseShow, showGain, showSpan, showsOf, trimSegments, type Show, type Segment } from '../shared/show.js';
 import { activeSchedule, nextStart, type Schedule, type ScheduleStatus } from '../shared/schedule.js';
 import { Controllers, request } from './controllers.js';
 import { segmentTexts } from '../shared/textfx.js';
@@ -352,7 +352,7 @@ export class Scheduler {
           await this.load(c.id, c.host, up);
           await this.play(c.host, up.id, cur.t0, cur.scene, cur.from);
         }
-        if (!cur.scene && cur.show.audioFile && this.controllers.status.get(c.id)?.speaker) void this.deviceAudioStart(cur.show.audioFile, cur.t0, false, [c.id], cur.from, cur.to);
+        if (!cur.scene && cur.show.audioFile && this.controllers.status.get(c.id)?.speaker) void this.deviceAudioStart(cur.show.audioFile, cur.t0, false, [c.id], cur.from, cur.to, showGain(cur.show));
         console.log(`scheduler: ${c.name} joined "${cur.show.name}"`);
       } catch (e) {
         console.error(`scheduler: ${c.name}:`, errText(e));
@@ -596,7 +596,7 @@ export class Scheduler {
         // (Counts as playing from the moment it's asked for: a speaker slow to say so can still start the song,
         // and it must be stopped when the schedule ends.)
         this.musicOn = true;
-        song = await this.speakers.play(show.audioFile, trimmed ? span : null);
+        song = await this.speakers.play(show.audioFile, trimmed ? span : null, showGain(show));
         this.speakerStartMs = Math.max(0, song.zero - song.asked);
         cur.t0 = song.zero - from + show.latencyMs + this.speakers.delayMs;     // (a trimmed song's 0:00 is at `from`)
       } catch (e) {
@@ -608,7 +608,7 @@ export class Scheduler {
     cur.endsAt = cur.t0 + (opts.seconds != null ? opts.seconds * 1000 : span ? span.end * 1000 : show.duration * 1000);
     this.current = cur;
     if (devSpeakers.length) {
-      const m = await this.deviceAudioStart(show.audioFile!, cur.t0, opts.at != null, undefined, from, cur.to);
+      const m = await this.deviceAudioStart(show.audioFile!, cur.t0, opts.at != null, undefined, from, cur.to, showGain(show));
       if (m) { this.message = this.message ? `${this.message} ${m}` : m; console.error('scheduler:', m); }
     } else this.stopDeviceAudio();
     // Its online clips: video for everyone, text only for controllers that don't draw it themselves.
@@ -641,7 +641,7 @@ export class Scheduler {
     console.log(`scheduler: lights moved ${Math.round(t0 - cur.t0)} ms to follow the speaker`);
     cur.endsAt += t0 - cur.t0;
     cur.t0 = t0;
-    if (this.deviceAudio.size && cur.show.audioFile) void this.deviceAudioStart(cur.show.audioFile, t0, false, undefined, cur.from, cur.to);   // they follow too
+    if (this.deviceAudio.size && cur.show.audioFile) void this.deviceAudioStart(cur.show.audioFile, t0, false, undefined, cur.from, cur.to, showGain(cur.show));   // they follow too
     if (cur.stream) { this.streamer?.retime(t0); return; }
     const data = this.project();
     await Promise.allSettled(data.controllers.filter(c => ids.includes(c.id))
@@ -708,14 +708,14 @@ export class Scheduler {
    * The show's music on the controllers' own speakers (`ids`, or all with one), its 0:00 at wall-clock t0.
    * queue: after the song they're playing (a repeat sent ahead). Returns what went wrong, if anything.
    */
-  private async deviceAudioStart(file: string, t0: number, queue: boolean, ids?: string[], fromMs = 0, toMs = 0): Promise<string | null> {
+  private async deviceAudioStart(file: string, t0: number, queue: boolean, ids?: string[], fromMs = 0, toMs = 0, gain = 1): Promise<string | null> {
     if (!this.pcm || !this.speakers) return null;
     const data = this.project();
     const list = data.controllers.filter(c => (ids ? ids.includes(c.id) : true) && this.controllers.status.get(c.id)?.speaker);
     if (!list.length) return null;
     let url: string;
     try {
-      url = this.speakers.pcmLink(file);
+      url = this.speakers.pcmLink(file, gain);
       await this.pcm.ensure(file);
     } catch (e) { return `Speakers on the controllers: ${errText(e)}`; }
     const r = await Promise.allSettled(list.map(async c => {

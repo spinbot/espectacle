@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Shows: a Music volume per show (Show settings), 0–200%, for its song on Home Assistant speakers, controllers' speakers and in the editor; over 100% boosts a quiet song, with a limiter so it doesn't distort.
+- Show editor: the ruler and the music stay at the top of the timeline when you scroll through lots of tracks.
+
 ## 1.16.17
 
 - Video effect: Start at and End at (seconds) pick the part of the video that plays, looping, in the show editor, scenes and the Look tab.
