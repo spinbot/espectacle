@@ -35,6 +35,8 @@ export interface LightState {
   dirPitch?: number | null;
   text?: string | null;      // online effects: marquee text
   media?: string | null;     //   video file
+  mediaFrom?: number | null; //   the part of it that plays (seconds; null: from the start / to the end)
+  mediaTo?: number | null;
   target?: number | null;    //   countdown to (wall-clock ms); null = next Christmas
   scene?: string | null;     // the normal look is this scene (see scene.ts) instead of one effect
 }

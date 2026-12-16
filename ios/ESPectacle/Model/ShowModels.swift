@@ -54,6 +54,8 @@ struct ShowClip: Codable, Identifiable, Equatable {
     var dirPitch: Double? = nil
     var text: String? = nil         // online effects: marquee text
     var media: String? = nil        //   video file on the server
+    var mediaFrom: Double? = nil    //   the part of it that plays (set on the website; kept here)
+    var mediaTo: Double? = nil
     var target: Double? = nil       //   countdown to (ms since 1970); nil = next Christmas
     var curve: ClipCurve? = nil     // brightness over the clip or each cycle (edited on the website); nil = steady
 
@@ -126,6 +128,9 @@ struct Show: Codable, Identifiable, Equatable {
     var tracks: [ShowTrack] = [ShowTrack()]
     /// Played by the server drawing and streaming every frame (set on the website); kept here, not used by the app.
     var stream: Bool? = nil
+    /// Trimmed on the website: the part of the timeline (seconds) the server plays. Kept here; the app plays it all.
+    var trimStart: Double? = nil
+    var trimEnd: Double? = nil
 }
 
 /// Everything needed to carry the project to another device.

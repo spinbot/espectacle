@@ -113,6 +113,14 @@ export function makeApp() {
     let file: string;
     try { file = storage.audioPath(req.params.name); } catch { res.status(400).end(); return; }
     if (!speakers.verify(req.params.sig, req.params.name)) { res.status(403).end(); return; }
+    // ?from=&to= (seconds): just that part, for a trimmed show.
+    const from = Number(req.query.from), to = Number(req.query.to);
+    if (req.query.from != null && from >= 0 && to > from) {
+      pcm.trimmed(req.params.name, from, to)
+        .then(f => res.sendFile(f, err => { if (err && !res.headersSent) res.status(404).end(); }))
+        .catch(e => { console.error('music:', (e as Error).message); if (!res.headersSent) res.status(404).end(); });
+      return;
+    }
     res.sendFile(file, err => { if (err && !res.headersSent) res.status(404).end(); });
   });
 

@@ -15,7 +15,7 @@ static const int DMA_COUNT = 8, DMA_LEN = 256;                 // ~93 ms queued 
 static const int64_t TOL = AUDIO_RATE * 25 / 1000;            // within 25 ms: leave it
 static const int CHUNK = 256;                                  // frames per write
 
-struct Track { char url[200]; int64_t startUp; };
+struct Track { char url[200]; int64_t startUp; uint32_t from, to; };
 
 // Requests from the web server (other core), picked up by the task.
 static SemaphoreHandle_t lock = nullptr;
@@ -155,6 +155,12 @@ static int16_t pop() {
 static void playTick() {
   static int16_t out[CHUNK * 2];
   if (!hasCur) { playingNow = false; vTaskDelay(pdMS_TO_TICKS(10)); return; }
+  // A trimmed song's end: the rest of it goes.
+  if (cur.to && writePos >= (int64_t)cur.to && !(curEOF && curIn == 0)) {
+    if (fetching == 0) closeFetch();
+    head = (head + curIn) % cap; count -= curIn; curIn = 0;
+    curEOF = true;
+  }
   // Its samples are all played: the next track, or the end.
   if (curEOF && curIn == 0) {
     if (hasNext) {
@@ -221,7 +227,7 @@ static void task(void *) {
         cur.startUp = t.startUp;                       // the same song, moved: playTick follows
       } else if (hasCur && queue) {
         if (hasNext && fetching == 1) closeFetch();
-        nxt = t; hasNext = true; nextEOF = false; nextIn = 0; nextFrom = 0;
+        nxt = t; hasNext = true; nextEOF = false; nextIn = 0; nextFrom = t.from;
         // (anything of an earlier queued track in the ring goes: only the current one's samples stay)
         count = curIn;
       } else {
@@ -229,6 +235,7 @@ static void task(void *) {
         cur = t; hasCur = true;
         int64_t late = ((int64_t)uptimeMs() - t.startUp) * AUDIO_RATE / 1000;
         writePos = late > 0 ? late + AUDIO_RATE / 2 : 0;      // joining late: from a little ahead of now
+        if (writePos < (int64_t)t.from) writePos = t.from;      // (a trimmed show: from its start)
       }
     }
     if (!installed) { vTaskDelay(pdMS_TO_TICKS(50)); continue; }
@@ -254,11 +261,13 @@ void audioBegin(const SpeakerCfg &c) {
   xSemaphoreGive(lock);
 }
 
-void audioPlay(const char *url, int64_t startUp, bool queue) {
+void audioPlay(const char *url, int64_t startUp, bool queue, uint32_t fromSample, uint32_t toSample) {
   if (!lock) return;
   xSemaphoreTake(lock, portMAX_DELAY);
   strlcpy(reqTrack.url, url, sizeof(reqTrack.url));
   reqTrack.startUp = startUp;
+  reqTrack.from = fromSample;
+  reqTrack.to = toSample;
   reqQueue = queue;
   reqStop = false;                     // (the latest request wins)
   reqGen++;

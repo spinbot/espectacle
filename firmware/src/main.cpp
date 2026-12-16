@@ -196,6 +196,7 @@ static void handleInfo() {
   d["zoneText"] = true;                // ... fixed ones, and Marquee / Countdown on them
   d["scenes"] = true;                  // POST /api/show/play {"scene": true} loops (the normal look as a scene)
   d["showQueue"] = true;               // POST /api/show/play with a later start while it plays: carries on until then
+  d["showFrom"] = true;                // POST /api/show/play {"from"}: a trimmed show, queued until its start
   d["curves"] = true;                  // show segments of 32 integers with brightness curves ("cv" in the upload)
   d["audio"] = true;                   // a speaker can be set up ("speaker" in /api/config) and play: POST /api/audio
   if (cfg.speaker.on) {
@@ -575,7 +576,7 @@ static void handleAudio() {
   else if (d["url"].is<const char *>()) {
     const char *url = d["url"];
     if (strlen(url) >= 200 || strncmp(url, "http://", 7) != 0) return sendErr(400, "bad audio url");
-    audioPlay(url, d["start"].as<long long>(), d["queue"] | false);
+    audioPlay(url, d["start"].as<long long>(), d["queue"] | false, d["from"] | 0u, d["to"] | 0u);
   }
   sendOk();
 }
@@ -585,7 +586,7 @@ static void handleShowPlay() {
   if (!readBody(d)) return;
   if (!showCount() || d["id"].as<uint32_t>() != showId()) return sendErr(409, "show not loaded");
   if (scanActive()) scanSet(false);
-  showPlay(d["start"].as<long long>(), d["scene"] | false);
+  showPlay(d["start"].as<long long>(), d["scene"] | false, d["from"] | 0u);
   sendOk();
 }
 

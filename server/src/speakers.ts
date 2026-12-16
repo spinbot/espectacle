@@ -80,9 +80,10 @@ export class Speakers {
    * Starts the song on the speaker and waits until it is playing. Returns the server-clock time (ms) of
    * the song's 0:00 as the speaker plays it (with what zero() needs to check it again later), or throws.
    */
-  async play(file: string): Promise<{ zero: number; url: string; asked: number }> {
+  async play(file: string, trim?: { start: number; end: number } | null): Promise<{ zero: number; url: string; asked: number }> {
     const m = this.settings.get().music;
-    const url = this.link(file);
+    // A trimmed show: the speaker gets just that part of the song (cut by the server, see Pcm.trimmed).
+    const url = this.link(file) + (trim ? `?from=${trim.start.toFixed(2)}&to=${trim.end.toFixed(2)}` : '');
     if (m.volume >= 0) await this.call('POST', '/services/media_player/volume_set', { entity_id: m.entity, volume_level: Math.min(m.volume, 100) / 100 }).catch(() => {});
     // Play it once: a speaker left on repeat (e.g. by an earlier cast) would loop the song after the lights stop.
     await this.call('POST', '/services/media_player/repeat_set', { entity_id: m.entity, repeat: 'off' }, 4000).catch(() => {});
@@ -107,7 +108,7 @@ export class Speakers {
     const s = await this.call<HaState>('GET', `/states/${encodeURIComponent(m.entity)}`, undefined, 2000);
     if (s.state !== 'playing') return null;
     const id = s.attributes.media_content_id;
-    if (typeof id === 'string' && id.includes('/music/') && !id.includes(this.sign(decodeURIComponent(url.split('/').pop()!)))) return null;   // our previous song
+    if (typeof id === 'string' && id.includes('/music/') && !id.includes(this.sign(decodeURIComponent(url.split('/').pop()!.split('?')[0])))) return null;   // our previous song
     const pos = Number(s.attributes.media_position);
     const at = Date.parse(String(s.attributes.media_position_updated_at ?? ''));
     if (!Number.isFinite(pos) || !Number.isFinite(at)) return Math.max(seen - 100, asked);   // no position: from when we saw it

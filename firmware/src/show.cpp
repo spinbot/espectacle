@@ -10,6 +10,7 @@ static bool     playing = false;
 static bool     scene = false;         // a scene: loops, never ends
 static bool     queued = false;        // the same show again, starting at queuedUp (keeps playing until then)
 static int64_t  queuedUp = 0;
+static int64_t  queuedAt = 0;          // when it takes over: queuedUp, or later for a trimmed show
 static int64_t  startUp = 0;
 static uint32_t lengthMs = 0;
 static uint16_t zoneFirst[MAX_ZONES], zoneEnd[MAX_ZONES], cursor[MAX_ZONES];
@@ -128,13 +129,14 @@ bool showCommit() {
   return true;
 }
 
-void showPlay(int64_t start, bool isScene) {
+void showPlay(int64_t start, bool isScene, uint32_t fromMs) {
   if (!ready) return;
   // The show playing again from a moment still to come (a schedule repeating it): carry on until then,
-  // so it runs straight on with no dark gap.
-  if (playing && !scene && !isScene && start > (int64_t)uptimeMs()) {
+  // so it runs straight on with no dark gap. (A trimmed show begins fromMs into its time.)
+  if (playing && !scene && !isScene && start + (int64_t)fromMs > (int64_t)uptimeMs()) {
     queued = true;
     queuedUp = start;
+    queuedAt = start + (int64_t)fromMs;
     blackout = false;
     return;
   }
@@ -156,7 +158,7 @@ uint16_t showCount()     { return ready ? count : 0; }
 uint32_t showLengthMs()  { return ready ? lengthMs : 0; }
 
 bool showFrame(uint64_t upMs, FxCtx *ctx) {
-  if (queued && (int64_t)upMs >= queuedUp) { startUp = queuedUp; queued = false; lastT = -1; }   // the repeat starts
+  if (queued && (int64_t)upMs >= queuedAt) { startUp = queuedUp; queued = false; lastT = -1; }   // the repeat starts
   int64_t elapsed = (int64_t)upMs - startUp;
   int64_t t = elapsed;
   if (scene && lengthMs && t >= (int64_t)lengthMs) t %= (int64_t)lengthMs;      // a scene loops

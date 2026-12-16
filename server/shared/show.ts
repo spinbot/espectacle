@@ -17,6 +17,8 @@ export interface ShowClip {
   dirPitch?: number | null;
   text?: string | null;     // online effects: marquee text
   media?: string | null;    //   video file
+  mediaFrom?: number | null;   //   the part of it that plays (seconds; null: from the start / to the end)
+  mediaTo?: number | null;
   target?: number | null;   //   countdown to (ms); null = next Christmas
   curve?: ClipCurve | null; // brightness over the clip (or each cycle); null = steady
 }
@@ -89,6 +91,27 @@ export interface Show {
   tracks: ShowTrack[];
   /** Played by the server drawing every frame and streaming it (no upload, no size limit, needs the server running). */
   stream?: boolean;
+  /** Trimmed: the part of the timeline (seconds, the music's time) that plays. Null: from 0 / to the end. */
+  trimStart?: number | null;
+  trimEnd?: number | null;
+}
+
+/** The part of a show that plays, in seconds of its timeline (and of its music). */
+export function showSpan(s: Pick<Show, 'duration' | 'trimStart' | 'trimEnd'>): { start: number; end: number; length: number } {
+  const start = Math.min(Math.max(0, s.trimStart ?? 0), Math.max(0, s.duration - 0.5));
+  const end = Math.max(start + 0.5, Math.min(s.duration, s.trimEnd ?? s.duration));
+  return { start, end, length: end - start };
+}
+
+/**
+ * The segments a trimmed show plays: none after its end, and none that are over before its start (the
+ * controllers start playing at the trim's start; segments keep the timeline's times).
+ */
+export function trimSegments(segs: Segment[], s: Pick<Show, 'duration' | 'trimStart' | 'trimEnd'>): Segment[] {
+  const { start, end } = showSpan(s);
+  const a = Math.round(start * 1000), b = Math.round(end * 1000);
+  if (a <= 0 && b >= Math.round(s.duration * 1000)) return segs;
+  return segs.filter(x => x.t1 > a && x.t0 < b).map(x => (x.t1 > b ? { ...x, t1: b } : x));
 }
 
 /**
@@ -120,7 +143,7 @@ export function normaliseShow(s: Partial<Show> & { id: UUID }): Show {
   return {
     id: s.id, name: s.name ?? 'Show', audioFile: s.audioFile ?? null, audioName: s.audioName ?? null,
     duration: s.duration ?? 60, bpm: s.bpm ?? null, beatOffset: s.beatOffset ?? 0, latencyMs: s.latencyMs ?? 0,
-    stream: s.stream ?? false,
+    stream: s.stream ?? false, trimStart: s.trimStart ?? null, trimEnd: s.trimEnd ?? null,
     tracks: (s.tracks ?? []).map(t => ({
       id: t.id ?? uuid(), targets: t.targets ?? [], together: t.together ?? false, muted: t.muted ?? false,
       clips: (t.clips ?? []).map(c => ({ ...newClip(c.start ?? 0, c.duration ?? 1), ...c })),
@@ -142,6 +165,8 @@ export interface Segment {
   dir: number[] | null;   // direction of travel (4096 == 1), null = effect default
   text?: string | null;   // online effects only (drawn by the server; not sent to the controllers)
   media?: string | null;
+  mediaFrom?: number | null;
+  mediaTo?: number | null;
   target?: number | null;
   /** Brightness curve: mode 1 once over `span` ms from p0, 2 again every `span` ms. */
   curve?: { points: [number, number][]; mode: 1 | 2; span: number } | null;
@@ -211,14 +236,16 @@ export function compileShow(show: Show, plants: Plant[], zoneOf: (i: number) => 
         rate: rateForCycle(clipCycle(c, show.bpm)), c1: c.c1, c2: c.c2,
         mode: win.track.together ? 2 : 1, group: win.track.together ? frames.get(win.track.id) ?? UNIT : UNIT,
         dir: clipDir(c), curve: segCurve(c, show.bpm),
-        ...(isOnlineFx(c.fx) ? { text: c.text ?? null, media: c.media ?? null, target: c.target ?? null } : {}),
+        ...(isOnlineFx(c.fx) ? { text: c.text ?? null, media: c.media ?? null, target: c.target ?? null,
+          ...(c.media && (c.mediaFrom != null || c.mediaTo != null) ? { mediaFrom: c.mediaFrom ?? null, mediaTo: c.mediaTo ?? null } : {}) } : {}),
       };
       const last = out[out.length - 1];
       if (last && last.zone === zone && last.t1 === a && last.p0 === seg.p0 && last.fx === seg.fx && last.pal === seg.pal &&
           last.bri === seg.bri && last.scl === seg.scl && last.rate === seg.rate && last.c1 === seg.c1 && last.c2 === seg.c2 &&
           last.mode === seg.mode && last.group.join() === seg.group.join() && String(last.dir) === String(seg.dir) &&
           JSON.stringify(last.curve) === JSON.stringify(seg.curve) &&
-          last.text === seg.text && last.media === seg.media && last.target === seg.target) {
+          last.text === seg.text && last.media === seg.media && last.target === seg.target &&
+          last.mediaFrom === seg.mediaFrom && last.mediaTo === seg.mediaTo) {
         last.t1 = b;
       } else {
         out.push(seg);

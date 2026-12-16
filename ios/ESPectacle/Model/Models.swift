@@ -103,6 +103,8 @@ struct LightState: Codable, Equatable {
     var dirPitch: Double? = nil
     var text: String? = nil     // online effects: marquee text
     var media: String? = nil    //   video file on the server
+    var mediaFrom: Double? = nil    // the part of it that plays (set on the website; kept here)
+    var mediaTo: Double? = nil
     var target: Double? = nil   //   countdown to (ms since 1970); nil = next Christmas
     /// The normal look is this scene (made on the website, played by the server) instead of one effect.
     var scene: String? = nil

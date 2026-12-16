@@ -421,7 +421,8 @@ function syncLookControls(keepDirPicker = false) {
   const mediaRow = $('media-row');
   if (e.usesMedia && mediaRow.dataset.fx !== String(look.fx)) {
     mediaRow.dataset.fx = String(look.fx);
-    mediaPicker(mediaRow, look.media, name => { look.media = name; lookChanged(true); });
+    mediaPicker(mediaRow, look.media, name => { look.media = name; lookChanged(true); },
+      { from: look.mediaFrom ?? null, to: look.mediaTo ?? null, set: (a, b) => { look.mediaFrom = a; look.mediaTo = b; lookChanged(true); } });
   }
   if (!e.usesMedia) mediaRow.dataset.fx = '';
   mediaRow.hidden = !e.usesMedia;

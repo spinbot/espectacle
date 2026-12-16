@@ -4,7 +4,7 @@ import { Timeline, clock, LANE_H, RULER_H, WAVE_H, type Selection } from './time
 import { MusicPlayer, analyse, ENVELOPE_RATE, type Analysis } from './audio.js';
 import { songMap } from '../../shared/songmap.js';
 import type { ZoneFrame } from './fx.js';
-import { compileShow, activeSegments, segmentBri, newTrack, normaliseShow, uuid, type Show, type ShowClip, type ShowTrack, type Segment } from '../../shared/show.js';
+import { compileShow, activeSegments, segmentBri, showSpan, newTrack, normaliseShow, uuid, type Show, type ShowClip, type ShowTrack, type Segment } from '../../shared/show.js';
 import { showDirArrow } from './dirpicker.js';
 import { lookFields } from './lookfields.js';
 import { curveEditor } from './curve.js';
@@ -192,8 +192,8 @@ export class ShowEditor {
   tick() {
     this.idleOff();
     if (this.playing) {
-      const t = this.music.position;
-      if (t >= this.show.duration) { this.stop(); this.timeline.setPosition(this.show.duration); }
+      const t = this.music.position, end = showSpan(this.show).end;
+      if (t >= end) { this.stop(); this.timeline.setPosition(end); }
       else this.timeline.setPosition(Math.max(0, t));
     }
     $('#t-time', this.pane).textContent = `${clock(this.timeline.position)} / ${clock(this.show.duration)}`;
@@ -204,6 +204,9 @@ export class ShowEditor {
   private toggle() { this.touch(); this.playing ? this.stop() : this.play(); }
 
   private play() {
+    // Outside the trimmed part: from its start.
+    const sp = showSpan(this.show);
+    if (this.timeline.position < sp.start - 0.01 || this.timeline.position >= sp.end - 0.05) this.timeline.setPosition(sp.start);
     this.music.play(this.timeline.position);
     this.playing = true;
     $('#t-play', this.pane).textContent = '❚❚';
@@ -403,7 +406,7 @@ export class ShowEditor {
       <div class="row"><button id="c-dup">Duplicate</button><button id="c-play">Play from here</button><button id="c-del" class="danger">Delete</button></div>`;
     const edit = (f: () => void, redraw = false) => {
       f();
-      this.timeline.template = { fx: c.fx, pal: c.pal, bri: c.bri, scl: c.scl, c1: c.c1, c2: c.c2, beats: c.beats, seconds: c.seconds, dirYaw: c.dirYaw ?? null, dirPitch: c.dirPitch ?? null, text: c.text ?? null, media: c.media ?? null, target: c.target ?? null };
+      this.timeline.template = { fx: c.fx, pal: c.pal, bri: c.bri, scl: c.scl, c1: c.c1, c2: c.c2, beats: c.beats, seconds: c.seconds, dirYaw: c.dirYaw ?? null, dirPitch: c.dirPitch ?? null, text: c.text ?? null, media: c.media ?? null, target: c.target ?? null, mediaFrom: c.mediaFrom ?? null, mediaTo: c.mediaTo ?? null };
       this.changed();
       this.timeline.draw();
       if (redraw) this.renderInspector(this.timeline.selection);
@@ -489,6 +492,12 @@ export class ShowEditor {
       <div class="row"><button id="s-half">Half</button><button id="s-double">Double</button><button id="s-detect" ${this.analysedBpm?.bpm ? '' : 'disabled'}>Detect</button><button id="s-here">Beat at playhead</button></div>
       <label class="slider">Lights delay: <span id="s-latv">${Math.round(s.latencyMs)}</span> ms <input id="s-lat" type="range" min="-500" max="500" step="10" value="${s.latencyMs}"></label>
       <p class="hint">Lights delay is used when the show plays on the real lights from the app.</p>
+      <h2>Trim</h2>
+      <div class="row"><label class="field">Start at (s) <input id="s-tstart" type="number" min="0" step="0.1" value="${s.trimStart != null ? s.trimStart.toFixed(1) : ''}" placeholder="0"></label>
+      <label class="field">End at (s) <input id="s-tend" type="number" min="0" step="0.1" value="${s.trimEnd != null ? s.trimEnd.toFixed(1) : ''}" placeholder="${s.duration.toFixed(1)}"></label></div>
+      <div class="row"><button id="s-tstart-here">Start at playhead</button><button id="s-tend-here">End at playhead</button><button id="s-tclear" class="secondary">No trim</button></div>
+      <p class="hint">Only this part plays (on the lights and the speakers); you can also drag the green and red markers on the ruler.
+        Empty: from the start / to the end. Clips outside it stay, just not played.</p>
       <h2>Playing</h2>
       <label class="check"><input id="s-stream" type="checkbox" ${s.stream ? 'checked' : ''}> Stream every frame from the server</label>
       <p class="hint">When the server plays it (schedules, Home Assistant), it draws every frame itself and streams it to the
@@ -511,6 +520,17 @@ export class ShowEditor {
       const t = this.timeline.position;
       s.beatOffset = s.bpm ? t % (60 / s.bpm) : t;
     }, true);
+    const trim = (k: 'trimStart' | 'trimEnd', v: number | null) => edit(() => {
+      s[k] = v == null || !Number.isFinite(v) ? null : Math.min(Math.max(0, Math.round(v * 20) / 20), s.duration);
+      if (s.trimStart != null && s.trimEnd != null && s.trimEnd - s.trimStart < 0.5) s[k === 'trimStart' ? 'trimEnd' : 'trimStart'] = null;
+      if (s.trimStart === 0) s.trimStart = null;
+      if (s.trimEnd != null && s.trimEnd >= s.duration) s.trimEnd = null;
+    }, true);
+    $<HTMLInputElement>('#s-tstart', box).onchange = e => { const v = (e.target as HTMLInputElement).value; trim('trimStart', v === '' ? null : Number(v)); };
+    $<HTMLInputElement>('#s-tend', box).onchange = e => { const v = (e.target as HTMLInputElement).value; trim('trimEnd', v === '' ? null : Number(v)); };
+    $('#s-tstart-here', box).onclick = () => trim('trimStart', this.timeline.position);
+    $('#s-tend-here', box).onclick = () => trim('trimEnd', this.timeline.position);
+    $('#s-tclear', box).onclick = () => edit(() => { s.trimStart = null; s.trimEnd = null; }, true);
     $<HTMLInputElement>('#s-stream', box).onchange = e => edit(() => { s.stream = (e.target as HTMLInputElement).checked; });
     const lat = $<HTMLInputElement>('#s-lat', box);
     lat.oninput = () => { $('#s-latv', box).textContent = lat.value; };

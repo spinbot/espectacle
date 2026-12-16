@@ -12,6 +12,7 @@ export interface LookLike {
   beats?: number | null; seconds: number;
   dirYaw?: number | null; dirPitch?: number | null;
   text?: string | null; media?: string | null; target?: number | null;
+  mediaFrom?: number | null; mediaTo?: number | null;
 }
 
 const hex = (n: number) => '#' + (n & 0xffffff).toString(16).padStart(6, '0');
@@ -86,7 +87,8 @@ export function lookFields(box: HTMLElement, c: LookLike,
   const targetIn = box.querySelector<HTMLInputElement>('#c-target');
   if (targetIn) targetIn.onchange = () => edit(() => { c.target = fromLocalInput(targetIn.value); });
   const mediaBox = box.querySelector<HTMLElement>('#c-media');
-  if (mediaBox) mediaPicker(mediaBox, c.media, name => edit(() => { c.media = name; }));
+  if (mediaBox) mediaPicker(mediaBox, c.media, name => edit(() => { c.media = name; }),
+    { from: c.mediaFrom ?? null, to: c.mediaTo ?? null, set: (a, b) => edit(() => { c.mediaFrom = a; c.mediaTo = b; }) });
   const dirBox = box.querySelector<HTMLElement>('#c-dir');
   if (dirBox) dirPicker(dirBox, { yaw: c.dirYaw ?? null, pitch: c.dirPitch ?? null }, { camera: e.usesView, defaultLabel: e.dirDefault },
     d => edit(() => { c.dirYaw = d.yaw; c.dirPitch = d.pitch; }));

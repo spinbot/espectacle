@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Video effect: Start at and End at (seconds) pick the part of the video that plays, looping, in the show editor, scenes and the Look tab.
+- Show editor: trim a show – set where it starts and ends in Show settings → Trim, or drag the green and red markers on the ruler. Only that part plays, on the lights, Home Assistant speakers and controller speakers; the clips outside it stay. Repeats in a schedule run straight on with the updated controller firmware (older firmware leaves a short gap).
+
 ## 1.16.16
 
 - Controller speakers: the second song of a schedule (a show repeating) no longer goes quiet after a few seconds. Needs the updated controller firmware.

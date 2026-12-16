@@ -25,7 +25,7 @@ export function lookSource(s: LightState | null | undefined, now: number, timeZo
   if (!s || s.on === false || !isOnlineFx(s.fx)) return null;
   const dir = fxInfo(s.fx)?.usesView && s.dirYaw != null && s.dirPitch != null ? dirVector(s.dirYaw, s.dirPitch) : null;
   return { params: { fx: s.fx, pal: s.pal, c1: s.c1, c2: s.c2, scl: s.scl, rate: rateFromSpeed(s.spd), text: s.text, media: s.media,
-    target: s.target, now, timeZone }, mode: 0, group: UNIT, dir, ms: now, zones: null };
+    mediaFrom: s.mediaFrom, mediaTo: s.mediaTo, target: s.target, now, timeZone }, mode: 0, group: UNIT, dir, ms: now, zones: null };
 }
 
 /** The online sources in a show at `tMs`: one per clip (zones sharing a clip share a picture). */
@@ -33,10 +33,11 @@ export function showSources(segs: Segment[], tMs: number, now = Date.now(), time
   const groups = new Map<string, OnlineSource>();
   for (const [zone, s] of activeSegments(segs, tMs)) {
     if (!isOnlineFx(s.fx)) continue;
-    const key = [s.p0, s.fx, s.pal, s.c1, s.c2, s.scl, s.rate, s.mode, s.mode === 2 ? s.group.join() : zone, String(s.dir), s.text, s.media, s.target].join('|');
+    const key = [s.p0, s.fx, s.pal, s.c1, s.c2, s.scl, s.rate, s.mode, s.mode === 2 ? s.group.join() : zone, String(s.dir), s.text, s.media, s.mediaFrom, s.mediaTo, s.target].join('|');
     let g = groups.get(key);
     if (!g) {
-      g = { params: { fx: s.fx, pal: s.pal, c1: s.c1, c2: s.c2, scl: s.scl, rate: s.rate, text: s.text, media: s.media, target: s.target, now, timeZone },
+      g = { params: { fx: s.fx, pal: s.pal, c1: s.c1, c2: s.c2, scl: s.scl, rate: s.rate, text: s.text, media: s.media,
+            mediaFrom: s.mediaFrom, mediaTo: s.mediaTo, target: s.target, now, timeZone },
         mode: s.mode, group: s.group, dir: s.dir, ms: tMs - s.p0, zones: new Set(),
         level: s.curve ? segmentBri({ ...s, bri: 255 }, tMs) / 255 : 1 };
       groups.set(key, g);

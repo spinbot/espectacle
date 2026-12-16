@@ -17,7 +17,9 @@ void audioBegin(const SpeakerCfg &cfg);
 // Plays the PCM at `url` (fetched from `&from=<sample>` on) so that its sample 0 sounds at uptime
 // `startUp` (ms). The same url again only moves it (the lights were lined up again). queue: play it after
 // the current one (a show repeating back to back).
-void audioPlay(const char *url, int64_t startUp, bool queue);
+// fromSample: a trimmed show's music starts that far in (sample 0 still sounds at startUp).
+// toSample: and ends there (0: at the end of the song).
+void audioPlay(const char *url, int64_t startUp, bool queue, uint32_t fromSample = 0, uint32_t toSample = 0);
 void audioStop();
 void audioVolume(uint8_t vol);
 bool audioPlaying();

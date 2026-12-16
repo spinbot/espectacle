@@ -18,11 +18,30 @@ export function previewFrames(name: string): MediaFrames | null {
   return f === 'loading' ? null : f;
 }
 
-/** A select of the server's videos plus an upload button. `changed` gets the chosen file name. */
-export function mediaPicker(box: HTMLElement, current: string | null | undefined, changed: (name: string | null) => void) {
+/** The part of a video that plays (seconds; null: from the start / to the end). */
+export interface MediaTrim { from: number | null; to: number | null; set(from: number | null, to: number | null): void }
+
+/**
+ * A select of the server's videos plus an upload button. `changed` gets the chosen file name. With `trim`:
+ * Start at / End at boxes for the part of the video that plays.
+ */
+export function mediaPicker(box: HTMLElement, current: string | null | undefined, changed: (name: string | null) => void, trim?: MediaTrim) {
+  const num = (v: number | null) => (v != null ? String(Math.round(v * 10) / 10) : '');
   box.innerHTML = `<h2>Video</h2><div class="row media-row"><select data-media><option value="">Loading…</option></select>
     <label class="button-like">Upload…<input type="file" accept="video/*,image/gif" hidden></label></div>
-    <p class="hint" data-mstatus>Videos are stored on the server and shrunk to LED size. Up to 2 minutes is used; it loops.</p>`;
+    ${trim ? `<div class="row"><label class="field">Start at (s) <input data-mfrom type="number" min="0" step="0.1" placeholder="0" value="${num(trim.from)}"></label>
+      <label class="field">End at (s) <input data-mto type="number" min="0" step="0.1" placeholder="the end" value="${num(trim.to)}"></label></div>` : ''}
+    <p class="hint" data-mstatus>Videos are stored on the server and shrunk to LED size. Up to 2 minutes is used; it loops${trim ? ' (just the part between Start at and End at, when set)' : ''}.</p>`;
+  if (trim) {
+    const f = box.querySelector<HTMLInputElement>('[data-mfrom]')!, t = box.querySelector<HTMLInputElement>('[data-mto]')!;
+    const read = (i: HTMLInputElement) => (i.value.trim() === '' || !(Number(i.value) >= 0) ? null : Math.round(Number(i.value) * 10) / 10);
+    f.onchange = t.onchange = () => {
+      let a = read(f), b = read(t);
+      if (a === 0) a = null;
+      if (a != null && b != null && b <= a) { b = null; t.value = ''; }
+      trim.set(a, b);
+    };
+  }
   const sel = box.querySelector<HTMLSelectElement>('[data-media]')!, status = box.querySelector<HTMLElement>('[data-mstatus]')!;
   const load = async (pick?: string | null) => {
     try {

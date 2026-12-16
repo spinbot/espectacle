@@ -30,16 +30,29 @@ export class Pcm {
   private async decode(src: string, out: string): Promise<string> {
     await fs.mkdir(this.dir, { recursive: true });
     const tmp = `${out}.tmp`;
-    await new Promise<void>((resolve, reject) => {
-      const p = spawn('ffmpeg', ['-v', 'error', '-y', '-i', src, '-vn', '-ac', '1', '-ar', String(PCM_RATE), '-f', 's16le', tmp],
-        { stdio: ['ignore', 'ignore', 'pipe'] });
-      let err = '';
-      p.stderr.on('data', (d: Buffer) => { err += d.toString(); });
-      p.on('error', e => reject(new Error(e.message.includes('ENOENT') ? 'ffmpeg isn\'t installed' : e.message)));
-      p.on('close', code => code === 0 ? resolve() : reject(new Error(err.trim().split('\n').pop() || 'ffmpeg failed')));
-    });
+    await ffmpeg(['-v', 'error', '-y', '-i', src, '-vn', '-ac', '1', '-ar', String(PCM_RATE), '-f', 's16le', tmp]);
     await fs.rename(tmp, out);
     return out;
+  }
+
+  /** Part of a song (from–to seconds) as an MP3, cut once and kept, for a trimmed show on a Home Assistant speaker. */
+  async trimmed(name: string, from: number, to: number): Promise<string> {
+    const src = this.audioPath(name);
+    const out = path.join(this.dir, `${name}.${from.toFixed(2)}-${to.toFixed(2)}.mp3`);
+    const [a, b] = await Promise.all([fs.stat(src), fs.stat(out).catch(() => null)]);
+    if (b && b.mtimeMs >= a.mtimeMs && b.size > 0) return out;
+    let p = this.busy.get(out);
+    if (!p) {
+      p = (async () => {
+        await fs.mkdir(this.dir, { recursive: true });
+        const tmp = `${out}.tmp.mp3`;
+        await ffmpeg(['-v', 'error', '-y', '-ss', from.toFixed(3), '-to', to.toFixed(3), '-i', src, '-vn', '-c:a', 'libmp3lame', '-q:a', '2', tmp]);
+        await fs.rename(tmp, out);
+        return out;
+      })().finally(() => this.busy.delete(out));
+      this.busy.set(out, p);
+    }
+    return p;
   }
 
   /** Sends the PCM from sample `from` on (with its length, so the controller knows when it has it all). */
@@ -54,4 +67,14 @@ export class Pcm {
     if (start >= size) { res.end(); return; }
     createReadStream(file, { start }).pipe(res);
   }
+}
+
+function ffmpeg(args: string[]): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    const p = spawn('ffmpeg', args, { stdio: ['ignore', 'ignore', 'pipe'] });
+    let err = '';
+    p.stderr.on('data', (d: Buffer) => { err += d.toString(); });
+    p.on('error', e => reject(new Error(e.message.includes('ENOENT') ? 'ffmpeg isn\'t installed' : e.message)));
+    p.on('close', code => code === 0 ? resolve() : reject(new Error(err.trim().split('\n').pop() || 'ffmpeg failed')));
+  });
 }

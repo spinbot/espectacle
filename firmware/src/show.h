@@ -42,7 +42,7 @@ uint8_t  showCurveCount();
 uint8_t  showCurveLevel(const uint32_t *points, uint8_t n, uint16_t u);
 bool     showCommit();                             // checks the upload is complete
 void     showClear();
-void     showPlay(int64_t startUpMs, bool scene = false);   // uptime (ms) at which show time 0 happens; scene:
+void     showPlay(int64_t startUpMs, bool scene = false, uint32_t fromMs = 0);   // fromMs: a trimmed show begins at this show time   // uptime (ms) at which show time 0 happens; scene:
                                                     // the normal look (loops instead of ending; props with
                                                     // their own look keep it)
 bool     showIsScene();                             // playing a scene

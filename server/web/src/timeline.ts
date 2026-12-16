@@ -1,6 +1,6 @@
 // Canvas timeline for the show editor: ruler, waveform, beat grid, one lane per track, clips.
 import type { Show, ShowClip, ShowTrack } from '../../shared/show.js';
-import { newClip, clipCycle, curveLevel } from '../../shared/show.js';
+import { newClip, clipCycle, curveLevel, showSpan } from '../../shared/show.js';
 import { PALETTES, fxInfo } from '../../shared/catalog.js';
 import { ENVELOPE_RATE } from './audio.js';
 
@@ -29,7 +29,7 @@ export class Timeline {
   selection: Selection | null = null;
   template: Partial<ShowClip> = {};
   private drag?: {
-    mode: 'move' | 'resize' | 'seek' | 'add';
+    mode: 'move' | 'resize' | 'seek' | 'add' | 'trimStart' | 'trimEnd';
     track: ShowTrack; clip?: ShowClip; x0: number; y0: number; start: number; duration: number; moved: boolean;
   };
 
@@ -162,9 +162,41 @@ export class Timeline {
       }
     });
 
+    this.drawTrim(show, w, h);
+
     // Playhead.
     g.fillStyle = '#ef4444';
     g.fillRect(Math.round(this.x(this.position)) - 1, 0, 2, h);
+  }
+
+  /** The trimmed part: the rest shaded, a green start marker and a red end marker (handles on the ruler). */
+  private drawTrim(show: Show, w: number, h: number) {
+    if (!show.duration) return;
+    const g = this.ctx, sp = showSpan(show);
+    const xs = Math.round(this.x(sp.start)), xe = Math.round(this.x(sp.end));
+    g.fillStyle = 'rgba(2,6,23,0.55)';
+    if (xs > 0) g.fillRect(0, RULER_H, Math.min(xs, w), h - RULER_H);
+    if (xe < w) g.fillRect(Math.max(xe, 0), RULER_H, w - Math.max(xe, 0), h - RULER_H);
+    const marker = (x: number, col: string, right: boolean) => {
+      g.fillStyle = col;
+      g.fillRect(x - 1, 0, 2, h);
+      g.beginPath();
+      g.moveTo(x, 0); g.lineTo(x + (right ? -10 : 10), 0); g.lineTo(x, 14); g.closePath();
+      g.fill();
+    };
+    if (show.trimStart || this.drag?.mode === 'trimStart') marker(xs, '#22c55e', false);
+    else marker(xs, 'rgba(34,197,94,0.6)', false);
+    marker(xe, '#ef4444', true);
+  }
+
+  /** A trim marker under the pointer (on the ruler). */
+  private trimAt(x: number, y: number): 'trimStart' | 'trimEnd' | null {
+    const show = this.host.show();
+    if (y >= RULER_H || !show.duration) return null;
+    const sp = showSpan(show);
+    if (Math.abs(x - this.x(sp.end)) <= 7) return 'trimEnd';
+    if (Math.abs(x - this.x(sp.start)) <= 7) return 'trimStart';
+    return null;
   }
 
   private drawClip(c: ShowClip, x0: number, x1: number, y: number, h: number, muted: boolean, selected: boolean) {
@@ -240,6 +272,11 @@ export class Timeline {
   private down(e: PointerEvent) {
     const h = this.hit(e);
     this.canvas.setPointerCapture(e.pointerId);
+    const trim = this.trimAt(h.x, h.y);
+    if (trim) {
+      this.drag = { mode: trim, track: undefined!, x0: h.x, y0: h.y, start: 0, duration: 0, moved: false };
+      return;
+    }
     if (h.y < RULER_H + WAVE_H) {
       this.drag = { mode: 'seek', track: undefined!, x0: h.x, y0: h.y, start: 0, duration: 0, moved: false };
       this.host.seek(Math.max(0, this.t(h.x)));
@@ -258,7 +295,7 @@ export class Timeline {
   private move(e: PointerEvent) {
     const h = this.hit(e);
     if (!this.drag) {
-      this.canvas.style.cursor = h.clip ? (h.edge ? 'ew-resize' : 'grab') : h.y < RULER_H + WAVE_H ? 'pointer' : 'copy';
+      this.canvas.style.cursor = this.trimAt(h.x, h.y) ? 'ew-resize' : h.clip ? (h.edge ? 'ew-resize' : 'grab') : h.y < RULER_H + WAVE_H ? 'pointer' : 'copy';
       return;
     }
     const d = this.drag;
@@ -267,6 +304,14 @@ export class Timeline {
     const beat = this.beat();
     if (d.mode === 'seek') {
       this.host.seek(Math.max(0, this.t(h.x)));
+    } else if (d.mode === 'trimStart' || d.mode === 'trimEnd') {
+      // Snapped to beats like clips; at the very start / end it's no trim.
+      const show = this.host.show(), sp = showSpan(show);
+      const t = Math.min(Math.max(0, this.snapTime(this.t(h.x))), show.duration);
+      if (d.mode === 'trimStart') show.trimStart = t <= 0.05 ? null : Math.min(t, sp.end - 0.5);
+      else show.trimEnd = t >= show.duration - 0.05 ? null : Math.max(t, sp.start + 0.5);
+      this.host.changed();
+      this.draw();
     } else if (d.mode === 'move' && d.clip && d.moved) {
       d.clip.start = Math.max(0, this.snapTime(d.start + dt));
       // Dragging up or down moves the clip to another track.
@@ -294,6 +339,7 @@ export class Timeline {
     this.drag = undefined;
     this.canvas.releasePointerCapture(e.pointerId);
     if (!d) return;
+    if (d.mode === 'trimStart' || d.mode === 'trimEnd') { this.host.selected(this.selection); this.draw(); return; }
     if (d.mode === 'add' && !d.moved) {
       const beat = this.beat() ?? 0.5;
       const start = Math.max(0, this.snap ? this.snapTime(d.start - beat / 2) : d.start);

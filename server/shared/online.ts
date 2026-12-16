@@ -14,6 +14,8 @@ export interface OnlineParams {
   fx: number; pal: number; c1: number; c2: number; scl: number; rate: number;
   text?: string | null;    // marquee
   media?: string | null;   // video file name
+  mediaFrom?: number | null;   // the part of the video that loops (seconds; null: start / end)
+  mediaTo?: number | null;
   target?: number | null;  // countdown: wall-clock ms to count down to (null: next Christmas)
   now?: number;            // countdown: the wall clock now (ms)
   timeZone?: string;       // countdown: where "Christmas morning" is
@@ -194,7 +196,10 @@ export function renderOnline(p: OnlineParams, ms: number, pts: ArrayLike<number>
 
   if (p.fx === FX_VIDEO) {
     if (!media || !media.count) return;
-    const frame = Math.floor((ms / 1000) * media.fps) % media.count;
+    // Its part (Start at / End at), looping.
+    const a = Math.min(media.count - 1, Math.max(0, Math.floor((p.mediaFrom ?? 0) * media.fps)));
+    const b = Math.max(a + 1, Math.min(media.count, p.mediaTo != null ? Math.ceil(p.mediaTo * media.fps) : media.count));
+    const frame = a + Math.floor((Math.max(0, ms) / 1000) * media.fps) % (b - a);
     const base = frame * media.w * media.h * 3;
     // Fill the LEDs' picture with the video (cropping the longer side), zoomed by the scale slider.
     const pw = Math.max(amax - amin, 1e-3), ph = Math.max(bmax - bmin, 1e-3);

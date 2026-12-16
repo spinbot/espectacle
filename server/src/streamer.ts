@@ -9,7 +9,7 @@ import { promises as fs } from 'fs';
 import { env } from './env.js';
 import type { AppData, LightState } from '../shared/project.js';
 import { computeLayout, yardFront, zoneOfPlantAt } from '../shared/layout.js';
-import { activeSegments, compileShow, normaliseShow, segmentBri, showsOf, type Segment, type Show } from '../shared/show.js';
+import { activeSegments, compileShow, normaliseShow, segmentBri, showSpan, showsOf, type Segment, type Show } from '../shared/show.js';
 import { Effects, wasmEnv, type ZoneFrame } from '../web/src/fx.js';
 import { segmentTexts } from '../shared/textfx.js';
 import type { Layout } from '../shared/layout.js';
@@ -119,7 +119,7 @@ export class Streamer {
   streamShow(show: Show, t0: number) {
     const f: FullShow = { show: normaliseShow(show), t0, segs: [], texts: new Map(), packed: [] };
     this.show = null;
-    if (this.full && t0 > Date.now()) this.fullNext = f;
+    if (this.full && t0 + showSpan(f.show).start * 1000 > Date.now()) this.fullNext = f;
     else { this.full = f; this.fullNext = null; }
   }
 
@@ -181,7 +181,7 @@ export class Streamer {
   private sources(data: AppData, now: number): OnlineSource[] {
     if (this.show) {
       const t = now - this.show.t0;
-      if (t > this.show.show.duration * 1000 + 2000) { this.show = null; return this.sources(data, now); }
+      if (t > showSpan(this.show.show).end * 1000 + 2000) { this.show = null; return this.sources(data, now); }
       if (this.show.data !== data) {         // compile (again after any change to the project)
         const layout = computeLayout(data);
         this.show.segs = compileShow(this.show.show, data.plants, zoneOfPlantAt, OTHER_ZONE, layout.groupFrame);
@@ -196,7 +196,7 @@ export class Streamer {
   private tick() {
     const data = this.project();
     const now = Date.now();
-    if (this.fullNext && now >= this.fullNext.t0) { this.full = this.fullNext; this.fullNext = null; }
+    if (this.fullNext && now >= this.fullNext.t0 + showSpan(this.fullNext.show).start * 1000) { this.full = this.fullNext; this.fullNext = null; }
     if (this.full) { this.tickFull(this.full, data, now); return; }
     const sources = this.sources(data, now);
     if (this.msg && this.msg.until <= now) this.msg = null;
@@ -243,7 +243,8 @@ export class Streamer {
   private tickFull(f: FullShow, data: AppData, now: number) {
     const fx = this.fx;
     const t = now - f.t0;
-    if (!fx || t > f.show.duration * 1000 + 2000) { this.full = null; return; }
+    const span = showSpan(f.show), end = span.end * 1000, begin = span.start * 1000;
+    if (!fx || t > end + 2000) { this.full = null; return; }
     if (f.data !== data) {               // compile (again after any change to the project)
       const layout = computeLayout(data);
       f.layout = layout;
@@ -258,13 +259,13 @@ export class Streamer {
     }
     fx.setZoneFrames(f.layout!.zoneFrames);
     fx.setWall(now);
-    const zones: ZoneFrame[] = t < 0 ? [] : [...activeSegments(f.segs, t).values()].map(s => {
+    const zones: ZoneFrame[] = t < begin || t >= end ? [] : [...activeSegments(f.segs, t).values()].map(s => {
       const x = f.texts.get(s);
       return { zone: s.zone, fx: s.fx, pal: s.pal, bri: segmentBri(s, t), scl: s.scl, rate: s.rate, c1: s.c1, c2: s.c2,
         mode: s.mode, group: s.group, ms: t - s.p0, dir: s.dir, text: x ?? null };
     });
     fx.setZones(zones);
-    const videos = t < 0 ? [] : showSources(f.segs, t, now, this.timeZone()).filter(s => !isTextFx(s.params.fx));
+    const videos = t < begin || t >= end ? [] : showSources(f.segs, t, now, this.timeZone()).filter(s => !isTextFx(s.params.fx));
     const onl = videos.length ? this.frame.render(videos, name => this.media.peek(name)) : null;
     const hosts = new Map(data.controllers.map(c => [c.id, c.host]));
     f.packed.forEach((c, ci) => {
