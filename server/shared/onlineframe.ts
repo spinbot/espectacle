@@ -3,7 +3,7 @@
 import type { Layout } from './layout.js';
 import type { Segment } from './show.js';
 import { activeSegments, segmentBri } from './show.js';
-import { isOnlineFx, renderOnline, type MediaFrames, type OnlineParams } from './online.js';
+import { FX_SCOPE, isOnlineFx, renderOnline, type MediaFrames, type OnlineParams, type Wave } from './online.js';
 import { dirVector, fxInfo, rateFromSpeed } from './catalog.js';
 import type { LightState } from './project.js';
 
@@ -16,6 +16,14 @@ export interface OnlineSource {
   ms: number;              // time since it started
   zones: Set<number> | null;
   level?: number;          // 0–1: its brightness curve now (1 or missing: full)
+  wave?: Wave | null;      // Scope: the show's music now
+}
+
+/** Gives Scope sources the music (samples, and where the song is at show time tMs). */
+export function attachWave(sources: OnlineSource[], tMs: number, music: { data: ArrayLike<number>; rate: number; scale: number } | null) {
+  if (!music) return sources;
+  for (const s of sources) if (s.params.fx === FX_SCOPE) s.wave = { ...music, pos: tMs / 1000 };
+  return sources;
 }
 
 const UNIT = [0, 0, 0, 2048, -2048, 4096, 2048];
@@ -130,7 +138,7 @@ export class OnlineFrame {
       const count = refs.length / 2;
       if (!count) continue;
       const out = new Uint8Array(count * 3);
-      renderOnline(src.params, src.ms, pts, count, out, src.params.media ? media(src.params.media) : null);
+      renderOnline(src.params, src.ms, pts, count, out, src.params.media ? media(src.params.media) : null, src.wave);
       if (src.level != null && src.level < 1) for (let k = 0; k < out.length; k++) out[k] = Math.round(out[k] * src.level);
       for (let k = 0; k < count; k++) {
         const ci = refs[k * 2], i = refs[k * 2 + 1];

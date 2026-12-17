@@ -57,9 +57,9 @@ builder.onDone = job => {
   if (c) firmware.push(c.id, c.host, job.firmware, controllers.status.get(c.id)).catch(e => console.error('update after build:', e.message));
 };
 const timeZone = () => settings.get().timeZone !== 'UTC' ? settings.get().timeZone : storage.get().data.schedule?.timeZone ?? 'UTC';
-const streamer = new Streamer(() => storage.get().data, media, timeZone, controllers);
-const speakers = new Speakers(settings);
 const pcm = new Pcm(path.join(dataDir, 'pcm'), name => storage.audioPath(name));
+const streamer = new Streamer(() => storage.get().data, media, timeZone, controllers, pcm);
+const speakers = new Speakers(settings);
 const scheduler = new Scheduler(() => storage.get().data, controllers, streamer, speakers, pcm);
 const propLooks = new PropLooks(dataDir, () => storage.get().data, controllers, () => timeZone());
 const aiShows = new AiShows(dataDir, settings);

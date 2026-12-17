@@ -68,13 +68,15 @@ export const EFFECTS: EffectInfo[] = [
 ];
 
 /**
- * Effects with ids 200+. Video is drawn by the server (shared/online.ts) and streamed to the controllers;
+ * Effects with ids 200+. Video and Scope are drawn by the server (shared/online.ts) and streamed to the controllers;
  * Marquee and Countdown are drawn by the controllers on firmware 1.15+ and streamed to older firmware.
  */
 export const ONLINE_EFFECTS: EffectInfo[] = [
   fx(200, 'Marquee', { scaleLabel: 'Text size', usesView: true, textFx: true, usesText: true }),
   fx(201, 'Video', { usesPalette: false, scaleLabel: 'Zoom', usesView: true, online: true, usesMedia: true }),
   fx(202, 'Countdown', { scaleLabel: 'Text size', usesView: true, textFx: true, usesText: true, usesTarget: true }),
+  // The show's music as an oscilloscope: round on a disc or ring, across on anything long (a wobble without music)
+  fx(203, 'Scope', { scaleLabel: 'Size', usesView: true, online: true }),
 ];
 
 export const ALL_EFFECTS = [...EFFECTS, ...ONLINE_EFFECTS];

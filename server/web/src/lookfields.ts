@@ -49,7 +49,7 @@ export function lookFields(box: HTMLElement, c: LookLike,
       <label class="field">Font <select id="c-font"><option value="0"${tp.font ? '' : ' selected'}>Bold</option><option value="1"${tp.font ? ' selected' : ''}>Thin</option></select></label>` : ''}
     ${e.usesTarget ? `<label class="field">Count down to <input id="c-target" type="datetime-local" value="${c.target ? toLocalInput(c.target) : ''}"></label><p class="hint">Empty: Christmas Day.</p>` : ''}
     ${e.usesMedia ? '<div id="c-media"></div>' : ''}
-    ${e.online ? '<p class="hint">Online effect: drawn by the server and streamed to the lights, so the server must be running.</p>' : ''}
+    ${e.online ? `<p class="hint">Online effect: drawn by the server and streamed to the lights, so the server must be running.${e.id === 203 ? " Scope follows the show's music: round on a disc or ring, across on anything long." : ''}</p>` : ''}
     ${e.textFx ? '<p class="hint">The controllers draw the text themselves (firmware 1.15 or later). Older firmware gets it streamed by the server while it is running.</p>' : ''}
     ${e.usesDirection || e.usesView ? '<div id="c-dir"></div>' : ''}
     ${c.fx !== 0 ? `<h2>Speed</h2>${bpm ? `<label class="field">Cycle <select id="c-beats">

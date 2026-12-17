@@ -206,9 +206,35 @@ struct ScanView: View {
                 Spacer()
                 Button("Done") { engine.exitManual() }
             }
-            Text("This LED is lit on the prop. Drag the white marker onto it (or tap where it is). Then look from another side and drag again to set how far away it is.")
+            Text("This LED is lit on the prop. Drag the white marker onto it (or tap where it is). To set how far away it is: Nearer / Further, drag up or down with two fingers, Snap to LiDAR, or look from another side and drag it onto the LED again.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
+            HStack(spacing: 10) {
+                Button {
+                    engine.nudgeDepth(-0.02)
+                } label: {
+                    Label("Nearer", systemImage: "arrow.down.forward.and.arrow.up.backward").frame(maxWidth: .infinity)
+                }
+                Button {
+                    engine.nudgeDepth(0.02)
+                } label: {
+                    Label("Further", systemImage: "arrow.up.backward.and.arrow.down.forward").frame(maxWidth: .infinity)
+                }
+                if engine.hasLiDAR {
+                    Button {
+                        engine.snapToLidar()
+                    } label: {
+                        Label("Snap to LiDAR", systemImage: "scope").frame(maxWidth: .infinity)
+                    }
+                }
+            }
+            .buttonStyle(.bordered)
+            .font(.footnote)
+            if let note = engine.manualNote {
+                Text(note)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
             HStack(spacing: 10) {
                 Button {
                     engine.stepManual(-1)

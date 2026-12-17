@@ -59,6 +59,7 @@ final class ScanEngine: NSObject, ObservableObject, ARSessionDelegate {
     @Published var manualPlaced = false         // the LED being placed was put on a line (lineUp)
     @Published var lineSpan: LineSpan?          // green LEDs either side of it, when it can be lined up
     @Published var canUndoLine = false
+    @Published var manualNote: String?          // a word about the last depth change (manual mode)
 
     let hasLiDAR = ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth)
     let sceneView: ARSCNView
@@ -124,7 +125,13 @@ final class ScanEngine: NSObject, ObservableObject, ARSessionDelegate {
         sceneView = ARSCNView(frame: frame)
         super.init()
         sceneView.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(handleTap(_:))))
-        sceneView.addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:))))
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
+        pan.maximumNumberOfTouches = 1
+        sceneView.addGestureRecognizer(pan)
+        // Two fingers up or down: the marker further away or nearer, along the line of sight.
+        let depthPan = UIPanGestureRecognizer(target: self, action: #selector(handleDepthPan(_:)))
+        depthPan.minimumNumberOfTouches = 2
+        sceneView.addGestureRecognizer(depthPan)
     }
 
     // MARK: - Session
@@ -433,6 +440,8 @@ final class ScanEngine: NSObject, ObservableObject, ARSessionDelegate {
         solved = leds
         if result.limitIgnored && error == nil {
             error = "Most LEDs measured further apart than the \(Int(qSettings.maxStepCm)) cm neighbour limit, so it was ignored. Raise the limit in the scan settings if your LEDs are spaced wider."
+        } else if result.limitUsed > Float(qSettings.maxStepCm / 100) + 0.005 && error == nil {
+            error = "Your LEDs are further apart than the \(Int(qSettings.maxStepCm)) cm neighbour limit, so \(Int((result.limitUsed * 100).rounded())) cm (from how far apart they measured) was used instead. Set the limit a little above your LEDs' spacing."
         }
         if !keep.isEmpty {
             // Line this session up with the saved map using kept LEDs that were located again.
@@ -668,6 +677,7 @@ final class ScanEngine: NSObject, ObservableObject, ARSessionDelegate {
 
     @MainActor
     private func selectManual(_ i: Int) {
+        manualNote = nil
         guard mainTargets.indices.contains(i) else { return }
         manualIndex = i
         let estimate = i < lastPoints.count ? lastPoints[i] : nil
@@ -706,6 +716,56 @@ final class ScanEngine: NSObject, ObservableObject, ARSessionDelegate {
         let s = sceneView.projectPoint(cursorNode.worldPosition)
         cursorNode.worldPosition = sceneView.unprojectPoint(SCNVector3(s.x + Float(d.x), s.y + Float(d.y), s.z))
         if gesture.state == .ended { commitManual() }
+    }
+
+    /// Two-finger drag in manual mode: up moves the marker away from the camera, down towards it (2 mm a point).
+    @MainActor
+    @objc private func handleDepthPan(_ gesture: UIPanGestureRecognizer) {
+        guard manualIndex != nil, !passRunning else { return }
+        let d = gesture.translation(in: sceneView)
+        gesture.setTranslation(.zero, in: sceneView)
+        moveAlongSight(-Float(d.y) * 0.002)
+        if gesture.state == .ended { commitManual() }
+    }
+
+    /// Moves the marker `metres` further from the camera (negative: nearer), staying where it is on screen.
+    @MainActor
+    private func moveAlongSight(_ metres: Float) {
+        guard let cam = sceneView.pointOfView?.simdWorldPosition else { return }
+        let p = cursorNode.simdWorldPosition, v = p - cam, dist = simd_length(v)
+        guard dist > 0.01 else { return }
+        let nd = max(0.15, dist + metres)
+        cursorNode.simdWorldPosition = cam + v * (nd / dist)
+        manualNote = String(format: "%.2f m from the phone", nd)
+    }
+
+    /// Nearer / Further buttons in manual mode: moves the marker along the line of sight and saves it.
+    @MainActor
+    func nudgeDepth(_ metres: Float) {
+        guard manualIndex != nil, !passRunning else { return }
+        moveAlongSight(metres)
+        commitManual()
+    }
+
+    /// Puts the marker at the distance LiDAR measures where it is on screen (put it on the lit LED first), and saves it.
+    @MainActor
+    func snapToLidar() {
+        guard manualIndex != nil, !passRunning else { return }
+        guard hasLiDAR, let frame = sceneView.session.currentFrame else { manualNote = "This phone has no LiDAR."; return }
+        // The marker's place in the camera image (sensor orientation), and the ray through it.
+        let res = frame.camera.imageResolution
+        let img = frame.camera.projectPoint(cursorNode.simdWorldPosition, orientation: .landscapeRight, viewportSize: res)
+        let K = frame.camera.intrinsics
+        let u = Float(img.x), v = Float(img.y)
+        let local = SIMD3<Float>((u - K[2][0]) / K[0][0], -(v - K[2][1]) / K[1][1], -1)
+        guard let hit = lidarPoint(frame, u: u, v: v, local: local) else {
+            manualNote = "LiDAR has nothing there (too far, or nothing solid behind the LED)."
+            return
+        }
+        cursorNode.simdWorldPosition = hit
+        let cam = SIMD3<Float>(frame.camera.transform.columns.3.x, frame.camera.transform.columns.3.y, frame.camera.transform.columns.3.z)
+        manualNote = String(format: "LiDAR: %.2f m from the phone. If that's a branch in front of the LED, use Further.", simd_distance(hit, cam))
+        commitManual()
     }
 
     /// The nearest green LEDs before and after the one being placed, on its wire (nil when it's green

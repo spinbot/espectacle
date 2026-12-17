@@ -114,17 +114,18 @@ struct OnlineEffectSection: View {
                 }
             }
         } header: {
-            Text(effect.usesTarget ? "Countdown" : effect.usesText ? "Text" : "Video")
+            Text(effect.usesTarget ? "Countdown" : effect.usesText ? "Text" : effect.name)
         } footer: {
             if effect.usesText {
                 Text((effect.usesTarget ? "While counting: %d days, %D \u{201C}24 days\u{201D} (the clock on the last day), %h %m %s hours, minutes, seconds, %t 05:12:09. " : "")
                      + "Controllers with firmware 1.15 or later draw the text themselves. Older firmware needs your ESPectacle server (server sync in Controllers → Server), which streams it.")
             } else if !sync.enabled {
-                Text("Video is drawn by your ESPectacle server. Turn on server sync (Controllers → Server) to use it.")
+                Text("\(effect.name) is drawn by your ESPectacle server. Turn on server sync (Controllers → Server) to use it.")
                     .foregroundStyle(.orange)
             } else {
                 Text(effect.usesMedia
                      ? "Upload videos on the ESPectacle website (Look tab → Video). Needs firmware 1.8."
+                     : effect.id == 203 ? "Follows the show's music, drawn by your ESPectacle server. In a look (no music) it wobbles slowly."
                      : "Drawn by your ESPectacle server and streamed to the lights. Needs firmware 1.8.")
             }
         }

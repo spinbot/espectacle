@@ -347,6 +347,8 @@ class ScanEngine(
         }
         if (result.limitIgnored && error == null) {
             error = "Most LEDs measured further apart than the ${settings.maxStepCm} cm neighbour limit, so it was ignored. Raise the limit in the scan settings if your LEDs are spaced wider."
+        } else if (result.limitUsed > settings.maxStepCm / 100f + 0.005f && error == null) {
+            error = "Your LEDs are further apart than the ${settings.maxStepCm.toInt()} cm neighbour limit, so ${Math.round(result.limitUsed * 100)} cm (from how far apart they measured) was used instead. Set the limit a little above your LEDs' spacing."
         }
         if (keep.isNotEmpty()) {
             // Line this session up with the saved map using kept LEDs that were located again.

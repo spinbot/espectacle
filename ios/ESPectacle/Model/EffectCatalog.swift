@@ -61,6 +61,8 @@ struct LightEffect: Identifiable {
                     online: true, usesMedia: true),
         LightEffect(id: 202, name: "Countdown", symbol: "calendar.badge.clock", scaleLabel: "Text size", usesView: true,
                     online: true, usesText: true, usesTarget: true),
+        // Scope: the show's music as an oscilloscope, drawn by the server (a slow wobble in a look, with no music)
+        LightEffect(id: 203, name: "Scope", symbol: "waveform.path", scaleLabel: "Size", usesView: true, online: true),
     ]
 
     static func named(_ id: Int) -> LightEffect { all.first { $0.id == id } ?? all[0] }

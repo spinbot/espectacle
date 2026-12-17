@@ -11,8 +11,14 @@ import kotlin.math.sqrt
 
 /** Turns camera observations into 3D positions. A port of Solver.swift in the iOS app: keep them in step. */
 object Solver {
-    val minAngle = (5 * Math.PI / 180).toFloat()     // rays closer than this can't be triangulated
+    val minAngle = (8 * Math.PI / 180).toFloat()     // rays closer than this can't be triangulated
     const val rayTolerance = 0.05f                     // metres: how far a ray may miss the solution
+    /** Metres: how far along the rays the point may be out (nearly parallel rays that miss a little meet far off). */
+    const val maxDepthError = 0.10f
+    /** Two rays only: nothing to cross-check them, so they need a wider angle (a 2 cm slip at 15° is about 8 cm). */
+    val twoRayAngle = (15 * Math.PI / 180).toFloat()
+    /** Metres: a triangulated point this much nearer or further than the depth seen along its rays is a mix-up. */
+    const val depthDisagree = 0.35f
 
     /** Point with the smallest summed squared distance to all rays. */
     fun closestPoint(rays: List<Observation>): Vec3? {
@@ -62,7 +68,13 @@ object Solver {
             val dists = rays.map { distance(p, it) }
             val worst = dists.indices.maxByOrNull { dists[it] }!!
             if (dists[worst] <= rayTolerance) {
-                if (rays.all { (p - it.origin) dot it.dir > 0.1f }) return SolvedLED(p, Quality.TRIANGULATED)
+                // How far the point could be out along the rays: the miss over the sine of the widest angle.
+                // (the miss is at least what the camera's tracking can slip by, ~1.5 cm, even when the rays meet exactly)
+                val angle = maxAngle(rays)
+                val depthError = max(dists[worst], 0.015f) / max(sin(angle), 0.001f)
+                if (rays.all { (p - it.origin) dot it.dir > 0.1f } && depthError <= maxDepthError && agreesWithDepth(p, rays) &&
+                    (rays.size > 2 || angle >= twoRayAngle))
+                    return SolvedLED(p, Quality.TRIANGULATED)
                 break
             }
             if (rays.size == 2) break
@@ -76,13 +88,19 @@ object Solver {
         return null
     }
 
+    /** Whether a triangulated point is about as far along its rays as the depth measured (when there is any). */
+    fun agreesWithDepth(p: Vec3, rays: List<Observation>): Boolean {
+        val diffs = rays.mapNotNull { r -> r.depth?.let { abs(((p - r.origin) dot r.dir) - it.distance(r.origin)) } }
+        return diffs.isEmpty() || median(diffs) <= depthDisagree
+    }
+
     fun median(v: List<Float>): Float {
         val s = v.sorted()
         val n = s.size
         return if (n % 2 == 1) s[n / 2] else (s[n / 2 - 1] + s[n / 2]) / 2
     }
 
-    class Result(val leds: MutableList<SolvedLED?>, val limitIgnored: Boolean)
+    class Result(val leds: MutableList<SolvedLED?>, val limitIgnored: Boolean, val limitUsed: Float)
 
     /**
      * Solves every LED, removes implausible results and fills the gaps. `strings` are the index ranges of
@@ -93,23 +111,47 @@ object Solver {
                  fixed: Map<Int, Vec3> = emptyMap()): Result {
         val out: MutableList<SolvedLED?> = observations.map { solve(it) }.toMutableList()
         for ((i, p) in fixed) if (i in out.indices) out[i] = SolvedLED(p, Quality.TRIANGULATED)
-        val ignored = rejectUnreachable(out, strings, maxStep)
+        val r = rejectUnreachable(out, strings, maxStep)
         for ((i, p) in fixed) if (i in out.indices) out[i] = SolvedLED(p, Quality.TRIANGULATED)
         fillGaps(out, strings)
-        return Result(out, ignored)
+        return Result(out, r.first, r.second)
     }
 
     /**
      * Discards LEDs that can't be where they were measured: two LEDs k apart on the wire can never be more
      * than k × maxStep apart. Keeps the longest run of LEDs that are all within reach of the one before.
-     * Returns true if the limit had to be ignored (fewer than half the LEDs fit it).
+     * When the limit is clearly too small for a wire (fewer than half its LEDs fit), the wire's own spacing is
+     * measured and a limit a little above it used instead. Returns (ignored: even that didn't fit, the largest limit used).
      */
-    fun rejectUnreachable(out: MutableList<SolvedLED?>, strings: List<IntRange>, maxStep: Float): Boolean {
-        if (maxStep <= 0f) return false
+    fun rejectUnreachable(out: MutableList<SolvedLED?>, strings: List<IntRange>, maxStep: Float): Pair<Boolean, Float> {
+        if (maxStep <= 0f) return Pair(false, maxStep)
         var ignored = false
+        var used = maxStep
         for (range in strings) {
             val idx = range.filter { out[it] != null && out[it]!!.quality != Quality.INTERPOLATED }
             if (idx.size < 3) continue
+            var step = maxStep
+            if (longestRun(out, idx, step).size * 2 < idx.size) {
+                val per = ArrayList<Float>()
+                for (a in 1 until idx.size) if (idx[a] - idx[a - 1] <= 3)
+                    per.add(out[idx[a]]!!.p.distance(out[idx[a - 1]]!!.p) / (idx[a] - idx[a - 1]))
+                if (per.size >= 3) {
+                    val s = per.sorted()
+                    step = max(maxStep, s[min(s.size - 1, s.size * 6 / 10)] * 1.5f)
+                }
+            }
+            val keep = longestRun(out, idx, step)
+            if (keep.size * 2 < idx.size) { ignored = true; continue }
+            used = max(used, step)
+            for (i in idx) if (i !in keep) out[i] = null
+        }
+        return Pair(ignored, used)
+    }
+
+    /** The longest run of measured LEDs (`idx`, in wire order) each within `maxStep` per LED of the one before it. */
+    private fun longestRun(out: List<SolvedLED?>, idx: List<Int>, maxStep: Float): Set<Int> {
+        if (idx.size < 2) return idx.toSet()
+        run {
             val best = IntArray(idx.size) { 1 }
             val from = IntArray(idx.size) { -1 }
             for (a in 1 until idx.size) {
@@ -125,12 +167,10 @@ object Solver {
                 }
             }
             var end = best.indices.maxByOrNull { best[it] }!!
-            if (best[end] * 2 < idx.size) { ignored = true; continue }
             val keep = HashSet<Int>()
             while (end >= 0) { keep.add(idx[end]); end = from[end] }
-            for (i in idx) if (i !in keep) out[i] = null
+            return keep
         }
-        return ignored
     }
 
     /** Fills unseen LEDs by interpolating between measured neighbours on the same wire. */

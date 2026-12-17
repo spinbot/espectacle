@@ -4,8 +4,11 @@
 import { PALETTES } from './catalog.js';
 
 export const ONLINE_FIRST = 200;
-export const FX_MARQUEE = 200, FX_VIDEO = 201, FX_COUNTDOWN = 202;
+export const FX_MARQUEE = 200, FX_VIDEO = 201, FX_COUNTDOWN = 202, FX_SCOPE = 203;
 export const isOnlineFx = (fx: number) => fx >= ONLINE_FIRST && fx <= 209;
+
+/** Music for Scope: mono samples (times `scale` gives -1..1) and where the song is now (seconds). */
+export interface Wave { data: ArrayLike<number>; rate: number; scale: number; pos: number }
 
 /** Decoded video, ready to sample: `count` frames of w x h RGB. */
 export interface MediaFrames { w: number; h: number; fps: number; count: number; data: Uint8Array }
@@ -140,7 +143,7 @@ export function palColor(pal: number, c1: number, c2: number, idx: number): numb
  * Draws one online effect for `n` LEDs that share a picture. `pts` holds across/up pairs (about
  * +-2048); `ms` is the time since the effect started. Writes RGB (3 bytes per LED) into `out`.
  */
-export function renderOnline(p: OnlineParams, ms: number, pts: ArrayLike<number>, n: number, out: Uint8Array, media?: MediaFrames | null) {
+export function renderOnline(p: OnlineParams, ms: number, pts: ArrayLike<number>, n: number, out: Uint8Array, media?: MediaFrames | null, wave?: Wave | null) {
   out.fill(0, 0, n * 3);
   if (!n) return;
   let amin = Infinity, amax = -Infinity, bmin = Infinity, bmax = -Infinity;
@@ -194,6 +197,51 @@ export function renderOnline(p: OnlineParams, ms: number, pts: ArrayLike<number>
     return;
   }
 
+  if (p.fx === FX_SCOPE) {
+    const N = 128;
+    const trace = scopeTrace(wave ?? null, ms, N, cyclesPerSec);
+    const amid = (amin + amax) / 2, bmid = (bmin + bmax) / 2;
+    const w = Math.max(amax - amin, 1e-3), h = Math.max(bmax - bmin, 1e-3);
+    const round = w / h < 2 && h / w < 2;      // a disc, ring or panel: round; a long line or tall tree: across
+    const amp = zoom * 0.8;                    // the Size slider: how far the trace swings
+    // How far an LED is from the trace between its neighbouring points (so steep parts stay joined up).
+    const gap = (v: number, x: number, wrap: boolean) => {
+      const a = sampleTrace(trace, x - 1, wrap), b = sampleTrace(trace, x, wrap), c = sampleTrace(trace, x + 1, wrap);
+      const lo = Math.min(a, b, c), hi = Math.max(a, b, c);
+      return v < lo ? lo - v : v > hi ? v - hi : 0;
+    };
+    if (round) {
+      const R = Math.min(w, h) / 2;
+      let rmin = Infinity;
+      for (let i = 0; i < n; i++) rmin = Math.min(rmin, Math.hypot(pts[i * 2] - amid, pts[i * 2 + 1] - bmid));
+      const ring = rmin > R * 0.6;               // a single ring (a wreath): the wave as brightness around it
+      // About one LED either side (spacing from the disc's area), in trace units.
+      const spacing = Math.sqrt((Math.PI * R * R) / n);
+      const thick = Math.max(0.05 * R, 0.7 * spacing) / (R * 0.42 * Math.max(amp, 0.1));
+      for (let i = 0; i < n; i++) {
+        const x = pts[i * 2] - amid, y = pts[i * 2 + 1] - bmid;
+        let th = Math.atan2(y, x) / (2 * Math.PI);
+        if (th < 0) th += 1;
+        let k: number;
+        if (ring) k = Math.max(0.05, Math.min(1, 0.5 + 0.75 * amp * sampleTrace(trace, th * N, true)));
+        else {
+          const v = (Math.hypot(x, y) / R - 0.55) / (0.42 * Math.max(amp, 0.1));   // the radius in trace units
+          k = Math.min(1, (1 - gap(v, th * N, true) / thick) * 1.5);
+        }
+        if (k > 0) put(i, scale(palColor(p.pal, p.c1, p.c2, th * 256 + ms / 40), k));
+      }
+    } else {
+      const thick = 0.09 * 2 / (0.9 * Math.max(amp, 0.1));
+      for (let i = 0; i < n; i++) {
+        const u = (pts[i * 2] - amin) / w;
+        const v = (pts[i * 2 + 1] - bmid) / ((h / 2) * 0.9 * Math.max(amp, 0.1));
+        const k = Math.min(1, (1 - gap(v, u * (N - 1), false) / thick) * 1.5);
+        if (k > 0) put(i, scale(palColor(p.pal, p.c1, p.c2, u * 256 + ms / 40), k));
+      }
+    }
+    return;
+  }
+
   if (p.fx === FX_VIDEO) {
     if (!media || !media.count) return;
     // Its part (Start at / End at), looping.
@@ -213,6 +261,59 @@ export function renderOnline(p: OnlineParams, ms: number, pts: ArrayLike<number>
       out[i * 3] = media.data[o]; out[i * 3 + 1] = media.data[o + 1]; out[i * 3 + 2] = media.data[o + 2];
     }
   }
+}
+
+const scale = (c: number, k: number) =>
+  (Math.round(((c >> 16) & 255) * k) << 16) | (Math.round(((c >> 8) & 255) * k) << 8) | Math.round((c & 255) * k);
+
+function sampleTrace(t: Float32Array, x: number, wrap: boolean) {
+  const n = t.length;
+  let k = Math.floor(x); const f = x - k;
+  const a = wrap ? t[((k % n) + n) % n] : t[Math.min(n - 1, Math.max(0, k))];
+  k++;
+  const b = wrap ? t[((k % n) + n) % n] : t[Math.min(n - 1, Math.max(0, k))];
+  return a + (b - a) * f;
+}
+
+const SCOPE_WINDOW = 0.03;     // seconds of music across the trace
+
+/**
+ * The Scope trace: `n` points, -1..1. From the music, about 30 ms starting at a rising zero crossing
+ * (so it stands still like a triggered scope), scaled to the music's loudness nearby and joined up at the
+ * ends so a circle has no step. No music: a slow wobble (the Speed slider).
+ */
+export function scopeTrace(wave: Wave | null, ms: number, n: number, cyclesPerSec = 1): Float32Array {
+  const t = new Float32Array(n);
+  const d = wave?.data, rate = wave?.rate ?? 0;
+  const at = wave ? Math.floor(wave.pos * rate) : -1;
+  const len = Math.round(SCOPE_WINDOW * rate);
+  if (!wave || !d || at < 0 || at + len * 2 >= d.length || len < 8) {
+    const ph = (ms / 1000) * cyclesPerSec * 2 * Math.PI;
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * 2 * Math.PI;
+      t[i] = 0.35 * Math.sin(3 * a + ph) + 0.15 * Math.sin(5 * a - ph * 1.7);
+    }
+    return t;
+  }
+  const v = (i: number) => d[i] * wave.scale;
+  // Loudness over ~100 ms, so the trace fills the picture whatever the track's level (quiet parts stay small).
+  const span = Math.round(rate * 0.1);
+  let sq = 0, cnt = 0;
+  for (let i = Math.max(0, at - span); i < Math.min(d.length, at + span); i += 4) { const x = v(i); sq += x * x; cnt++; }
+  const rms = Math.sqrt(sq / Math.max(1, cnt));
+  const gain = 1 / Math.max(rms * 2.2, 0.05);
+  // Trigger: the first rising zero crossing within one window.
+  let start = at;
+  for (let i = at; i < at + len; i++) if (v(i) <= 0 && v(i + 1) > 0) { start = i; break; }
+  // Join the ends: fade the last fifth into the samples just before the start.
+  const fade = Math.floor(n / 5);
+  const s = (k: number) => { const x = start + (k / n) * len; const i = Math.floor(x); return v(i) + (v(i + 1) - v(i)) * (x - i); };
+  for (let k = 0; k < n; k++) {
+    let x = s(k);
+    if (k >= n - fade && start - len >= 0) { const f = (k - (n - fade)) / fade; x = x * (1 - f) + s(k - n) * f; }
+    t[k] = Math.max(-1, Math.min(1, x * gain));
+  }
+  return t;
 }
 
 /** Decoded-video file format sent to the website: "TLV1", w, h, fps*100, count (uint32 LE), then RGB. */

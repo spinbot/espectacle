@@ -10,7 +10,7 @@ import { lookFields } from './lookfields.js';
 import { curveEditor } from './curve.js';
 import { mouthEditor, mouthForKey, setMouth, TYPE_LEAD } from './mouth.js';
 import { FX_FACE } from '../../shared/catalog.js';
-import { showSources, type OnlineSource } from '../../shared/onlineframe.js';
+import { attachWave, showSources, type OnlineSource } from '../../shared/onlineframe.js';
 import { zoneOfPlantAt, type Layout } from '../../shared/layout.js';
 import { isTextFx, segmentTexts, type SegmentText } from '../../shared/textfx.js';
 import type { AppData } from '../../shared/project.js';
@@ -200,8 +200,24 @@ export class ShowEditor {
 
   /** Streamed effects (video) showing right now, for the preview (text is drawn as the controllers do). */
   onlineNow(): OnlineSource[] {
-    return showSources(this.segments, Math.round(this.timeline.position * 1000), Date.now(), Intl.DateTimeFormat().resolvedOptions().timeZone)
+    const t = Math.round(this.timeline.position * 1000);
+    const src = showSources(this.segments, t, Date.now(), Intl.DateTimeFormat().resolvedOptions().timeZone)
       .filter(s => !isTextFx(s.params.fx));
+    return src.some(s => s.params.fx === 203) ? attachWave(src, t, this.scopeMusic()) : src;
+  }
+
+  /** The song as mono samples, for Scope's preview (mixed once per song). */
+  private mono?: { from: AudioBuffer; data: Float32Array };
+  private scopeMusic() {
+    const b = this.music.buffer;
+    if (!b) return null;
+    if (this.mono?.from !== b) {
+      const data = new Float32Array(b.getChannelData(0));
+      for (let c = 1; c < b.numberOfChannels; c++) { const d = b.getChannelData(c); for (let i = 0; i < data.length; i++) data[i] += d[i]; }
+      if (b.numberOfChannels > 1) for (let i = 0; i < data.length; i++) data[i] /= b.numberOfChannels;
+      this.mono = { from: b, data };
+    }
+    return { data: this.mono.data, rate: b.sampleRate, scale: 1 };
   }
 
   /** Called every animation frame by the page. */

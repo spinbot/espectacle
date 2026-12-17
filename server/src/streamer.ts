@@ -14,8 +14,9 @@ import { Effects, wasmEnv, type ZoneFrame } from '../web/src/fx.js';
 import { segmentTexts } from '../shared/textfx.js';
 import type { Layout } from '../shared/layout.js';
 import { fxInfo } from '../shared/catalog.js';
-import { FX_MARQUEE, isOnlineFx } from '../shared/online.js';
-import { OnlineFrame, lookSource, showSources, type OnlineSource } from '../shared/onlineframe.js';
+import { FX_MARQUEE, FX_SCOPE, isOnlineFx } from '../shared/online.js';
+import { OnlineFrame, attachWave, lookSource, showSources, type OnlineSource } from '../shared/onlineframe.js';
+import { PCM_RATE, type Pcm } from './pcm.js';
 import type { Media } from './media.js';
 import { request, layoutOf, type Controllers } from './controllers.js';
 import { controllerText, isTextFx, pictureBox } from '../shared/textfx.js';
@@ -50,8 +51,26 @@ export class Streamer {
   private full: FullShow | null = null;       // a show streamed whole, now
   private fullNext: FullShow | null = null;   //   and the one starting at its t0 (a repeat, sent ahead)
 
+  private songs = new Map<string, Int16Array | 'loading'>();   // decoded music for Scope (the last few songs)
+
   constructor(private project: () => AppData, private media: Media, private timeZone: () => string = () => 'UTC',
-              private controllers?: Controllers) {}
+              private controllers?: Controllers, private pcm?: Pcm) {}
+
+  /** A show's music for Scope (null while it's decoding, or with no music or no Scope). */
+  private music(show: Show, sources: OnlineSource[]) {
+    const name = show.audioFile;
+    if (!name || !this.pcm || !sources.some(s => s.params.fx === FX_SCOPE)) return null;
+    const got = this.songs.get(name);
+    if (got && got !== 'loading') return { data: got, rate: PCM_RATE, scale: 1 / 32768 };
+    if (!got) {
+      this.songs.set(name, 'loading');
+      this.pcm.ensure(name).then(f => fs.readFile(f)).then(b => {
+        if (this.songs.size > 3) this.songs.delete(this.songs.keys().next().value!);
+        this.songs.set(name, b.byteOffset % 2 ? new Int16Array(new Uint8Array(b).buffer, 0, b.byteLength >> 1) : new Int16Array(b.buffer, b.byteOffset, b.byteLength >> 1));
+      }).catch(e => { console.error(`scope: ${name}: ${e.message}`); this.songs.delete(name); });
+    }
+    return null;
+  }
 
   /** The time zone countdowns use. */
   zone() { return this.timeZone(); }
@@ -187,7 +206,9 @@ export class Streamer {
         this.show.segs = compileShow(this.show.show, data.plants, zoneOfPlantAt, OTHER_ZONE, layout.groupFrame);
         this.show.data = data;
       }
-      return t >= 0 ? showSources(this.show.segs, t, now, this.timeZone()) : [];
+      if (t < 0) return [];
+      const src = showSources(this.show.segs, t, now, this.timeZone());
+      return attachWave(src, t, this.music(this.show.show, src));
     }
     const look = lookSource(this.live, now, this.timeZone());
     return look ? [look] : [];
@@ -266,6 +287,7 @@ export class Streamer {
     });
     fx.setZones(zones);
     const videos = t < begin || t >= end ? [] : showSources(f.segs, t, now, this.timeZone()).filter(s => !isTextFx(s.params.fx));
+    attachWave(videos, t, this.music(f.show, videos));
     const onl = videos.length ? this.frame.render(videos, name => this.media.peek(name)) : null;
     const hosts = new Map(data.controllers.map(c => [c.id, c.host]));
     f.packed.forEach((c, ci) => {

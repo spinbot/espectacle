@@ -18,8 +18,15 @@ struct SolvedLED {
 
 /// Turns camera observations into 3D positions.
 enum Solver {
-    static let minAngle: Float = 5 * .pi / 180     // rays closer than this can't be triangulated
+    static let minAngle: Float = 8 * .pi / 180     // rays closer than this can't be triangulated
     static let rayTolerance: Float = 0.05          // metres: how far a ray may miss the solution
+    /// Metres: how far along the rays the point may be out. Rays from nearly the same direction meet far from
+    /// where they really cross when they miss by a little (a 2 cm miss at 8° is about 14 cm along them).
+    static let maxDepthError: Float = 0.10
+    /// Two rays only: nothing to cross-check them, so they need a wider angle (a 2 cm slip at 15° is about 8 cm).
+    static let twoRayAngle: Float = 15 * .pi / 180
+    /// Metres: a triangulated point this much nearer or further than what LiDAR saw along its rays is a mix-up.
+    static let lidarDisagree: Float = 0.35
 
     /// Point with the smallest summed squared distance to all rays.
     static func closestPoint(to rays: [Observation]) -> SIMD3<Float>? {
@@ -62,7 +69,13 @@ enum Solver {
             let worst = dists.indices.max { dists[$0] < dists[$1] }!
             if dists[worst] <= rayTolerance {
                 let inFront = rays.allSatisfy { simd_dot(p - $0.origin, $0.dir) > 0.1 }
-                if inFront { return SolvedLED(p: p, quality: .triangulated) }
+                // How far the point could be out along the rays: the miss over the sine of the widest angle.
+                // (the miss is at least what the camera's tracking can slip by, ~1.5 cm, even when the rays meet exactly)
+                let angle = maxAngle(rays)
+                let depthError = max(dists[worst], 0.015) / max(sin(angle), 0.001)
+                if inFront && depthError <= maxDepthError && agreesWithLidar(p, rays) && (rays.count > 2 || angle >= twoRayAngle) {
+                    return SolvedLED(p: p, quality: .triangulated)
+                }
                 break
             }
             if rays.count == 2 { break }
@@ -78,6 +91,15 @@ enum Solver {
         return nil
     }
 
+    /// Whether a triangulated point is about as far along its rays as LiDAR measured (when it measured anything).
+    static func agreesWithLidar(_ p: SIMD3<Float>, _ rays: [Observation]) -> Bool {
+        let diffs = rays.compactMap { r -> Float? in
+            guard let hit = r.lidar else { return nil }
+            return abs(simd_dot(p - r.origin, r.dir) - simd_distance(hit, r.origin))
+        }
+        return diffs.isEmpty || median(diffs) <= lidarDisagree
+    }
+
     static func median(_ v: [Float]) -> Float {
         let s = v.sorted()
         let n = s.count
@@ -91,56 +113,76 @@ enum Solver {
     /// `fixed` are positions the user set by hand: they override measurements and are never rejected.
     static func solveAll(_ observations: [[Observation]], strings: [Range<Int>], maxStep: Float,
                          fixed: [Int: SIMD3<Float>] = [:])
-        -> (leds: [SolvedLED?], limitIgnored: Bool) {
+        -> (leds: [SolvedLED?], limitIgnored: Bool, limitUsed: Float) {
         var out: [SolvedLED?] = observations.map { solve($0) }
         for (i, p) in fixed where out.indices.contains(i) { out[i] = SolvedLED(p: p, quality: .triangulated) }
-        let ignored = rejectUnreachable(&out, strings: strings, maxStep: maxStep)
+        let r = rejectUnreachable(&out, strings: strings, maxStep: maxStep)
         for (i, p) in fixed where out.indices.contains(i) { out[i] = SolvedLED(p: p, quality: .triangulated) }
         fillGaps(&out, strings: strings)
-        return (out, ignored)
+        return (out, r.ignored, r.used)
     }
 
     /// Steps along each wire and discards LEDs that can't be where they were measured:
     /// two LEDs k apart on the wire can never be more than k × `maxStep` apart in space.
     /// Rather than trusting whichever LED comes first, this keeps the longest run of LEDs
     /// that are all within reach of the one before them, so a single bad LED doesn't
-    /// condemn the good ones after it. Returns true if the limit had to be ignored.
+    /// condemn the good ones after it. When the limit is clearly too small for a wire (fewer than half its LEDs
+    /// fit), the wire's own spacing is measured and a limit a little above it is used instead; `used` is the
+    /// largest limit used, `ignored` true if even that didn't fit.
     @discardableResult
-    static func rejectUnreachable(_ out: inout [SolvedLED?], strings: [Range<Int>], maxStep: Float) -> Bool {
-        guard maxStep > 0 else { return false }
-        var ignored = false
+    static func rejectUnreachable(_ out: inout [SolvedLED?], strings: [Range<Int>], maxStep: Float) -> (ignored: Bool, used: Float) {
+        guard maxStep > 0 else { return (false, maxStep) }
+        var ignored = false, used = maxStep
         for range in strings {
             let idx = range.filter { out[$0] != nil && out[$0]!.quality != .interpolated }
             guard idx.count >= 3 else { continue }
-            var best = [Int](repeating: 1, count: idx.count)    // longest valid run ending at each LED
-            var from = [Int](repeating: -1, count: idx.count)
-            for a in 1..<idx.count {
-                let pa = out[idx[a]]!.p
-                var b = a - 1
-                let lowest = max(0, a - 80)
-                while b >= lowest {
-                    if best[b] + 1 > best[a],
-                       simd_distance(pa, out[idx[b]]!.p) <= maxStep * Float(idx[a] - idx[b]) {
-                        best[a] = best[b] + 1
-                        from[a] = b
-                    }
-                    b -= 1
+            var step = maxStep
+            if let run = longestRun(out, idx, step), run.count * 2 < idx.count {
+                // Too small for this wire: its typical spacing (neighbours measured close together on the wire).
+                var per: [Float] = []
+                for a in 1..<idx.count where idx[a] - idx[a - 1] <= 3 {
+                    per.append(simd_distance(out[idx[a]]!.p, out[idx[a - 1]]!.p) / Float(idx[a] - idx[a - 1]))
+                }
+                if per.count >= 3 {
+                    let s = per.sorted()
+                    step = max(maxStep, s[min(s.count - 1, s.count * 6 / 10)] * 1.5)
                 }
             }
-            var end = best.indices.max { best[$0] < best[$1] }!
-            if best[end] * 2 < idx.count {
-                // Fewer than half fit: the limit is wrong for this wire, not the LEDs.
-                ignored = true
+            guard let run = longestRun(out, idx, step), run.count * 2 >= idx.count else {
+                ignored = true                       // (even the wire's own spacing doesn't fit: leave it)
                 continue
             }
-            var keep = Set<Int>()
-            while end >= 0 {
-                keep.insert(idx[end])
-                end = from[end]
-            }
-            for i in idx where !keep.contains(i) { out[i] = nil }
+            used = max(used, step)
+            for i in idx where !run.contains(i) { out[i] = nil }
         }
-        return ignored
+        return (ignored, used)
+    }
+
+    /// The longest run of measured LEDs (`idx`, in wire order) each within `maxStep` per LED of the one before it.
+    private static func longestRun(_ out: [SolvedLED?], _ idx: [Int], _ maxStep: Float) -> Set<Int>? {
+        guard idx.count >= 2 else { return nil }
+        var best = [Int](repeating: 1, count: idx.count)    // longest valid run ending at each LED
+        var from = [Int](repeating: -1, count: idx.count)
+        for a in 1..<idx.count {
+            let pa = out[idx[a]]!.p
+            var b = a - 1
+            let lowest = max(0, a - 80)
+            while b >= lowest {
+                if best[b] + 1 > best[a],
+                   simd_distance(pa, out[idx[b]]!.p) <= maxStep * Float(idx[a] - idx[b]) {
+                    best[a] = best[b] + 1
+                    from[a] = b
+                }
+                b -= 1
+            }
+        }
+        var end = best.indices.max { best[$0] < best[$1] }!
+        var keep = Set<Int>()
+        while end >= 0 {
+            keep.insert(idx[end])
+            end = from[end]
+        }
+        return keep
     }
 
     /// Fills unseen LEDs by interpolating between measured neighbours on the same wire.

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- New effect: Scope – the show's music as an oscilloscope trace, drawn by the server and streamed. Round on a disc or ring (a single ring like a wreath shows the wave as brightness around it), across on anything long; Size sets how far it swings and the colours follow the palette. The website editor previews it with the song. In a look (no music) it wobbles slowly.
+- LED scanning (iPhone), placing an LED by hand: set how far away it is without walking round – Nearer / Further buttons, a two-finger drag up or down, or Snap to LiDAR (the distance LiDAR measures behind the lit LED).
+- LED scanning (iPhone and Android): fewer good-looking points in the wrong place. A point seen from only two places needs them at least 15° apart, nearly parallel views are no longer trusted (a small slip put the point far along them), and a point that disagrees with what LiDAR / depth measured along its rays isn't marked good. If the neighbour limit is smaller than the LEDs' real spacing, a limit from how far apart they measured is used (and said) instead of ignoring it, so bad points are still removed.
+
 ## 1.16.19
 
 - Face mouth track: Fill from the lyrics – add the song's lyrics in Show settings → Lyrics (Find lyrics looks them up on lrclib.net, with line times for many songs, or paste them) and the words are spelled out as mouth shapes on the notes sung in each line. A timing setting moves them if they're early or late.
