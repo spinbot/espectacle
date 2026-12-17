@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.16.20
 
 - New effect: Scope – the show's music as an oscilloscope trace, drawn by the server and streamed. Round on a disc or ring (a single ring like a wreath shows the wave as brightness around it), across on anything long; Size sets how far it swings and the colours follow the palette. The website editor previews it with the song. In a look (no music) it wobbles slowly.
 - LED scanning (iPhone), placing an LED by hand: set how far away it is without walking round – Nearer / Further buttons, a two-finger drag up or down, or Snap to LiDAR (the distance LiDAR measures behind the lit LED).
