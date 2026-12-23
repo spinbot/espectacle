@@ -3,7 +3,7 @@
 #include <Arduino.h>
 #include "audio.h"
 
-#define FW_VERSION   "1.16.20"
+#define FW_VERSION   "1.16.21"
 #define MAX_STRINGS  4
 #define MAX_LEDS     1500
 #ifndef DEFAULT_LED_PIN
