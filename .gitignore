@@ -8,3 +8,13 @@ xcuserdata/
 .env
 server/data/
 .project.pbxproj.before-rename
+hardware/enclosure/.~ESPectacle-box.sc.lock
+hardware/enclosure/ESPectacle-box-base.stl
+hardware/enclosure/ESPectacle-box-build.py
+hardware/enclosure/ESPectacle-box-gasket.stl
+hardware/enclosure/ESPectacle-box-lid.stl
+hardware/enclosure/ESPectacle-box-preview.png
+hardware/enclosure/ESPectacle-box-seal.png
+hardware/enclosure/ESPectacle-box.3mf
+hardware/enclosure/ESPectacle-box.sc
+hardware/enclosure/ESPectacle-box.step
