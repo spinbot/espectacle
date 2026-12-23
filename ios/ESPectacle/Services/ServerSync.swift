@@ -70,6 +70,14 @@ final class ServerSync: ObservableObject {
         }
     }
 
+    // MARK: - LED spot samples (for training a better spot model on the server later)
+
+    /// A scan's labelled LED spot candidates (SpotModel.export). Best effort: failures are ignored.
+    func uploadSpotSamples(_ body: Data) async {
+        guard enabled else { return }
+        _ = try? await requestData("POST", "/api/scan/spots", body: body, contentType: "application/json", timeout: 30)
+    }
+
     // MARK: - Firmware updates (the server stores the firmware and sends it to the controller)
 
     struct FirmwareStatus {

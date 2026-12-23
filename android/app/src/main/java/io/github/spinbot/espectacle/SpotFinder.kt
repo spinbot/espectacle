@@ -5,18 +5,22 @@ import java.nio.ByteBuffer
 /** A bright spot that appeared since the previous frame, in full-resolution image pixels. */
 data class Spot(val u: Float, val v: Float, val strength: Int)
 
-/**
- * Finds the LED that was just lit: compares each frame's brightness (the camera image's Y plane) with
- * the previous one and returns the brightness-weighted centre of the biggest jump. A port of the
- * image analysis in ScanEngine.swift.
- */
 /** The camera image's chroma planes (U and V, half resolution), for colour scans. */
 class Chroma(val u: ByteBuffer, val v: ByteBuffer, val rowStride: Int, val pixelStride: Int)
 
+/**
+ * Finds the LED that was just lit: compares each frame's brightness (the camera image's Y plane) with
+ * the previous one, takes the few biggest jumps as candidates and lets [SpotModel] pick the real one
+ * (brightness-weighted centre). A port of the image analysis in ScanEngine.swift.
+ */
 class SpotFinder(private val stride: Int = 2) {
     private var prev = IntArray(0)
     private var cur = IntArray(0)
+    private var hot = IntArray(0)            // samples that rose more than the threshold this frame
     private var havePrev = false
+    /** The last single-LED frame's candidates, and which was taken (-1: none). */
+    var candidates: List<SpotCandidate> = emptyList(); private set
+    var chosen = -1; private set
     private var prevC = IntArray(0)          // colour scans: R, G, B per sample, as prev / cur
     private var curC = IntArray(0)
     private var havePrevC = false
@@ -26,18 +30,20 @@ class SpotFinder(private val stride: Int = 2) {
     /**
      * Reads one frame and keeps it as the reference for the next. With `chroma` it keeps colours too, and
      * `colours` > 1 (a colour step: red, green, blue LEDs lit together) returns one spot per colour, in that
-     * order; otherwise the one new spot. A spot is null when nothing lit up, there was no reference yet, or
-     * too much changed (camera moved, room light switched).
+     * order; otherwise the one new spot, picked by `model` (`prior`: where the LED before was seen). A spot
+     * is null when nothing lit up, there was no reference yet, or too much changed (camera moved, room light
+     * switched).
      */
     fun analyse(y: ByteBuffer, rowStride: Int, pixelStride: Int, width: Int, height: Int, threshold: Int,
-                chroma: Chroma? = null, colours: Int = 0): List<Spot?> {
+                chroma: Chroma? = null, colours: Int = 0, model: SpotModel = SpotModel(), prior: Spot? = null): List<Spot?> {
         val st = stride
         val sw = width / st; val sh = height / st
         if (sw <= 16 || sh <= 16) return listOf(null)
         if (cur.size != sw * sh) {
             cur = IntArray(sw * sh); prev = IntArray(sw * sh); havePrev = false
+            hot = IntArray(sw * sh / 50 + 1)
         }
-        var best = 0; var bx = 0; var by = 0; var over = 0
+        var best = 0; var over = 0; var nHot = 0
         for (yy in 0 until sh) {
             val row = yy * st * rowStride
             var i = yy * sw
@@ -47,7 +53,8 @@ class SpotFinder(private val stride: Int = 2) {
                 val d = v - prev[i]
                 if (d > threshold) {
                     over++
-                    if (d > best) { best = d; bx = xx; by = yy }
+                    if (nHot < hot.size) hot[nHot++] = i
+                    if (d > best) best = d
                 }
                 i++
             }
@@ -76,10 +83,16 @@ class SpotFinder(private val stride: Int = 2) {
         }
         val hadPrev = havePrev; val hadPrevC = havePrevC
         val calm = hadPrev && over < sw * sh / 50
+        candidates = emptyList(); chosen = -1
         val spots: List<Spot?> = if (colours > 1) {
             (0 until colours).map { k -> if (calm && hasC && hadPrevC) colourSpot(k, sw, sh, threshold) else null }
+        } else if (calm && best > 0) {
+            // (cur and prev are swapped after analyse: this runs before that)
+            candidates = SpotModel.candidates(cur, prev, sw, sh, hot, nHot, best, stride, prior)
+            chosen = model.choose(candidates)
+            listOf(candidates.getOrNull(chosen)?.let { Spot(it.u, it.v, it.strength) })
         } else {
-            listOf(if (calm && best > 0) centre(sw, sh, bx, by, best) else null)
+            listOf(null)
         }
         val t = prev; prev = cur; cur = t
         havePrev = true
@@ -112,21 +125,6 @@ class SpotFinder(private val stride: Int = 2) {
             for (xx in maxOf(0, bx - r)..minOf(sw - 1, bx + r)) {
                 val v = score(yy * sw + xx)
                 if (v >= half) { sx += xx * v.toFloat(); sy += yy * v.toFloat(); sum += v.toFloat() }
-            }
-        }
-        if (sum <= 0f) return null
-        return Spot((sx / sum + 0.5f) * stride, (sy / sum + 0.5f) * stride, best)
-    }
-
-    private fun centre(sw: Int, sh: Int, bx: Int, by: Int, best: Int): Spot? {
-        var sx = 0f; var sy = 0f; var sum = 0f
-        val half = best / 2; val r = 8
-        for (yy in maxOf(0, by - r)..minOf(sh - 1, by + r)) {
-            for (xx in maxOf(0, bx - r)..minOf(sw - 1, bx + r)) {
-                // (cur and prev are swapped after analyse: this runs before that)
-                val i = yy * sw + xx
-                val d = cur[i] - prev[i]
-                if (d >= half) { sx += xx * d.toFloat(); sy += yy * d.toFloat(); sum += d.toFloat() }
             }
         }
         if (sum <= 0f) return null

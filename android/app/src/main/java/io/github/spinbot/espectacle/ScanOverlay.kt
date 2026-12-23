@@ -197,6 +197,14 @@ private fun MainPanel(
             }
             Switch(checked = settings.flash, onCheckedChange = { onSettings(settings.copy(flash = it, colour = if (it) false else settings.colour)) })
         }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Save LED pictures", style = MaterialTheme.typography.bodyMedium)
+                Text("Sends small pictures of the spots considered to your server on save, to train a better LED detector",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Switch(checked = settings.capturePictures, onCheckedChange = { onSettings(settings.copy(capturePictures = it)) })
+        }
     }
 }
 

@@ -5,12 +5,15 @@ struct ScanView: View {
     let plantID: UUID
     var keepGood = false        // top up the saved map instead of starting again
     @EnvironmentObject var store: TreeStore
+    @EnvironmentObject var sync: ServerSync
     @Environment(\.dismiss) private var dismiss
     @StateObject private var engine = ScanEngine()
 
     @State private var saving = false
     @State private var saveError: String?
     @State private var showSettings = false
+    /// Keep pictures of the spots the scanner considered and send them to the server on save (off by default).
+    @AppStorage("captureSpotPictures") private var captureSpots = false
 
     var body: some View {
         ZStack {
@@ -23,7 +26,10 @@ struct ScanView: View {
                 bottomPanel
             }
         }
-        .onAppear { start() }
+        .onAppear {
+            engine.captureSpotPictures = captureSpots
+            start()
+        }
         .onDisappear { engine.stopSession() }
         .statusBarHidden()
     }
@@ -141,6 +147,16 @@ struct ScanView: View {
                         Text("Flash each LED")
                             .font(.subheadline)
                         Text("Blinks each LED three times and only accepts it if it's seen in the same place. About five times slower, far fewer false readings.")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Toggle(isOn: Binding(get: { captureSpots },
+                                     set: { captureSpots = $0; engine.captureSpotPictures = $0 })) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Save LED pictures")
+                            .font(.subheadline)
+                        Text("Keeps a small picture of each spot the scanner considered and sends them to your ESPectacle server when you save the scan, to train a better LED detector. Needs server sync.")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }
@@ -363,6 +379,8 @@ struct ScanView: View {
         }
         saving = true
         saveError = nil
+        // The scan's labelled LED spots go to the server, for training a better spot model later.
+        if let spots = engine.spotSamples() { Task { await sync.uploadSpotSamples(spots) } }
         engine.stopSession()        // hand the LEDs back before uploading
         Task {
             do {

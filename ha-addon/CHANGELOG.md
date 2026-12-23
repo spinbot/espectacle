@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- LED scanning (iPhone and Android): a small spot model on the phone picks the real LED among the bright spots in each frame, instead of always the brightest. It starts out choosing much as before and learns after each pass from that scan's results (spots that landed on LEDs seen from two sides were real), so reflections and glare that fooled one pass are passed over in the next; what it learns is kept for later scans. With the new “Save LED pictures” scan setting (off by default), a small picture of each spot considered is kept and, when the scan is saved, sent with its label to the server (data/spot-samples, not in backups) to train a better model later. GET /api/scan/spots counts them.
+- LED scanning (iPhone and Android): each wire is now fitted as a whole strand. LEDs seen from only one side, or from two nearly parallel views, get their distance from their neighbours on the wire instead of a guess, so they land on the strand; a "good" LED the strand can't reach from where its neighbours are is marked for scanning again; and an LED whose views meet on the strand is counted as good. The spacing is measured from the scan (never more than the neighbour limit).
+
 ## 1.16.20
 
 - New effect: Scope – the show's music as an oscilloscope trace, drawn by the server and streamed. Round on a disc or ring (a single ring like a wreath shows the wave as brightness around it), across on anything long; Size sets how far it swings and the colours follow the palette. The website editor previews it with the song. In a look (no music) it wobbles slowly.

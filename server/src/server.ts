@@ -365,6 +365,30 @@ export function makeApp() {
       previous: mapIsCurrent(data, p) && !p.shape ? p.map!.leds : null,
     });
   });
+  // Labelled LED spot candidates from a scan (the apps' SpotModel: features, and a small picture of each spot),
+  // kept in data/spot-samples for training a better spot model later. Not part of backups.
+  app.post('/api/scan/spots', express.json({ limit: '16mb' }), async (req, res) => {
+    const b = req.body as { platform?: unknown; samples?: unknown };
+    if (!b || !Array.isArray(b.samples) || !b.samples.length) { res.status(400).json({ error: 'no samples' }); return; }
+    const dir = path.join(dataDir, 'spot-samples');
+    await fs.mkdir(dir, { recursive: true });
+    const who = String(b.platform ?? 'app').replace(/[^a-z0-9]/gi, '').slice(0, 20) || 'app';
+    await fs.writeFile(path.join(dir, `${new Date().toISOString().replace(/[:.]/g, '-')}-${who}.json`), JSON.stringify(b));
+    res.json({ ok: true, samples: b.samples.length });
+  });
+  app.get('/api/scan/spots', async (_req, res) => {
+    const dir = path.join(dataDir, 'spot-samples');
+    const files = (await fs.readdir(dir).catch(() => [] as string[])).filter(f => f.endsWith('.json'));
+    let samples = 0, real = 0;
+    for (const f of files) {
+      try {
+        const j = JSON.parse(await fs.readFile(path.join(dir, f), 'utf8')) as { samples?: { y?: number }[] };
+        samples += j.samples?.length ?? 0;
+        real += j.samples?.filter(x => x.y === 1).length ?? 0;
+      } catch { /* a bad file: skip it */ }
+    }
+    res.json({ scans: files.length, samples, real });
+  });
   app.put('/api/scan/props/:id/map', express.json({ limit: '8mb' }), async (req, res) => {
     const m = req.body?.map;
     const env = storage.get();

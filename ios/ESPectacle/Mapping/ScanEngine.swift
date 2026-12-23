@@ -116,6 +116,12 @@ final class ScanEngine: NSObject, ObservableObject, ARSessionDelegate {
     private var placedUndo: [[Int: SIMD3<Float>]] = []
     private var pendingLED = -1                     // flash mode: sightings of one LED awaiting agreement
     private var pending: [Observation] = []
+    private var hot = [Int32]()                     // samples that rose more than the threshold this frame
+    /// Picks the real LED among a frame's bright spots, learning from each pass.
+    private let spotModel = SpotModel()
+    private var prior: SIMD2<Float>?                // where the last LED was seen, for the next one
+    private var priorLED = -1
+    private var priorPass = -1
 
     private static let lumaStride = 2       // analyse every 2nd pixel in each direction
 
@@ -172,6 +178,9 @@ final class ScanEngine: NSObject, ObservableObject, ARSessionDelegate {
             self.pending = []
             self.pendingLED = -1
             self.observations = Array(repeating: [], count: targets.count)
+            self.spotModel.clear()
+            self.prior = nil
+            self.priorLED = -1
             self.solved = []
             self.pass = 0
             self.viewer = nil
@@ -425,6 +434,8 @@ final class ScanEngine: NSObject, ObservableObject, ARSessionDelegate {
         }
 
         publishResults(error: error)
+        // The next pass picks spots with what this one taught; kept for the next scan too.
+        if spotModel.learn(solved) > 0 { spotModel.save() }
     }
 
     /// Re-solves everything seen so far and updates the summary and the markers.
@@ -908,6 +919,7 @@ final class ScanEngine: NSObject, ObservableObject, ARSessionDelegate {
         if cur.count != sw * sh {
             cur = [UInt8](repeating: 0, count: sw * sh)
             prev = cur
+            hot = [Int32](repeating: 0, count: sw * sh / 50 + 1)
             havePrev = false
         }
 
@@ -942,21 +954,24 @@ final class ScanEngine: NSObject, ObservableObject, ARSessionDelegate {
                 }
             }
         }
-        var best = 0, bx = 0, by = 0, over = 0
+        var best = 0, over = 0, nHot = 0
         cur.withUnsafeMutableBufferPointer { c in
             prev.withUnsafeBufferPointer { p in
-                for y in 0..<sh {
-                    let row = src + y * st * bpr
-                    var i = y * sw
-                    for x in 0..<sw {
-                        let v = row[x * st]
-                        c[i] = v
-                        let d = Int(v) - Int(p[i])
-                        if d > thr {
-                            over += 1
-                            if d > best { best = d; bx = x; by = y }
+                hot.withUnsafeMutableBufferPointer { h in
+                    for y in 0..<sh {
+                        let row = src + y * st * bpr
+                        var i = y * sw
+                        for x in 0..<sw {
+                            let v = row[x * st]
+                            c[i] = v
+                            let d = Int(v) - Int(p[i])
+                            if d > thr {
+                                over += 1
+                                if nHot < h.count { h[nHot] = Int32(i); nHot += 1 }
+                                if d > best { best = d }
+                            }
+                            i += 1
                         }
-                        i += 1
                     }
                 }
             }
@@ -988,25 +1003,38 @@ final class ScanEngine: NSObject, ObservableObject, ARSessionDelegate {
         }
         guard best > 0 else { return }       // nothing lit up
 
-        // Brightness-weighted centre of the spot.
-        var sx: Float = 0, sy: Float = 0, sum: Float = 0
-        let half = best / 2, r = 8
-        for y in max(0, by - r)...min(sh - 1, by + r) {
-            for x in max(0, bx - r)...min(sw - 1, bx + r) {
-                let i = y * sw + x
-                let d = Int(cur[i]) - Int(prev[i])
-                if d >= half {
-                    sx += Float(x) * Float(d)
-                    sy += Float(y) * Float(d)
-                    sum += Float(d)
-                }
-            }
-        }
-        guard sum > 0 else { return }
-        let u = (sx / sum + 0.5) * Float(st)        // full-resolution pixel coordinates
-        let v = (sy / sum + 0.5) * Float(st)
-        record(target, u: u, v: v, strength: Float(best), frame: frame, origin: origin)
+        // The few biggest jumps are candidates; the spot model picks the real LED (brightness-weighted centre).
+        let near = priorPass == pass && (1...2).contains(target.global - priorLED) ? prior : nil
+        let cands = SpotModel.candidates(cur: cur, prev: prev, sw: sw, sh: sh, hot: hot, nHot: nHot, best: best,
+                                         stride: st, prior: near)
+        guard !cands.isEmpty else { return }
+        spotModel.add(led: target.global, origin: origin, rays: cands.map { ray(frame, u: $0.u, v: $0.v).dir }, cands)
+        let k = spotModel.choose(cands)
+        guard k >= 0 else { return }
+        let c = cands[k]
+        prior = SIMD2(c.u, c.v)
+        priorLED = target.global
+        priorPass = pass
+        record(target, u: c.u, v: c.v, strength: Float(c.strength), frame: frame, origin: origin)
     }
+
+    /// Full-resolution pixel (u, v) -> ray direction in world space, and the point on the camera's z = -1 plane.
+    private func ray(_ frame: ARFrame, u: Float, v: Float) -> (dir: SIMD3<Float>, local: SIMD3<Float>) {
+        // ARKit camera space: +X right, +Y up, -Z forward; image Y runs downwards.
+        let K = frame.camera.intrinsics
+        let local = SIMD3<Float>((u - K[2][0]) / K[0][0], -(v - K[2][1]) / K[1][1], -1)
+        let d4 = frame.camera.transform * SIMD4<Float>(local.x, local.y, local.z, 0)
+        return (simd_normalize(SIMD3<Float>(d4.x, d4.y, d4.z)), local)
+    }
+
+    /// Keep a small picture of each spot considered, for the server (the "Save LED pictures" setting).
+    var captureSpotPictures: Bool {
+        get { spotModel.capturePictures }
+        set { spotModel.capturePictures = newValue }
+    }
+
+    /// The scan's labelled spot candidates as JSON for the server (nil: none, or pictures off). Call from the main thread.
+    func spotSamples() -> Data? { queue.sync { spotModel.export(solved, platform: "ios") } }
 
     /// A colour step's spot for one LED: where its colour (channel 0 red, 1 green, 2 blue) rose most while
     /// the other two didn't (a white change, or another colour, doesn't count), brightness-weighted, in
@@ -1042,12 +1070,7 @@ final class ScanEngine: NSObject, ObservableObject, ARSessionDelegate {
 
     /// A sighting of `target` at full-resolution pixel (u, v): its ray (and LiDAR point) in world space.
     private func record(_ target: ScanTarget, u: Float, v: Float, strength: Float, frame: ARFrame, origin: SIMD3<Float>) {
-        let T = frame.camera.transform
-        // Pixel -> ray. ARKit camera space: +X right, +Y up, -Z forward; image Y runs downwards.
-        let K = frame.camera.intrinsics
-        let local = SIMD3<Float>((u - K[2][0]) / K[0][0], -(v - K[2][1]) / K[1][1], -1)
-        let d4 = T * SIMD4<Float>(local.x, local.y, local.z, 0)
-        let dir = simd_normalize(SIMD3<Float>(d4.x, d4.y, d4.z))
+        let (dir, local) = ray(frame, u: u, v: v)
 
         let hit = lidarPoint(frame, u: u, v: v, local: local)
         let sighting = Observation(origin: origin, dir: dir, lidar: hit, strength: strength, pass: pass)

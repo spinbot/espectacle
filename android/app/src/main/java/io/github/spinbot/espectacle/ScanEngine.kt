@@ -24,6 +24,7 @@ data class ScanSettings(
     var flash: Boolean = false,      // blink each LED three times and only accept sightings that repeat
     var colour: Boolean = false,     // light a red, a green and a blue LED at once (about 3x faster); the ones
                                      // not seen are tried again on their own at the end of the pass
+    var capturePictures: Boolean = false, // keep pictures of the spots considered, sent to the server on save
 )
 
 data class ScanSummary(val total: Int = 0, val triangulated: Int = 0, val depth: Int = 0, val interpolated: Int = 0, val missing: Int = 0) {
@@ -115,6 +116,11 @@ class ScanEngine(
     private var retried = false
     private val passSeen = HashSet<Int>()                // LEDs seen in this pass
     private val finder = SpotFinder()
+    /** Picks the real LED among a frame's bright spots, learning from each pass (weights kept by the activity). */
+    val spotModel = SpotModel()
+    private var prior: Spot? = null                      // where the last LED was seen, for the next one
+    private var priorLED = -1
+    private var priorPass = -1
     private var observations: MutableList<MutableList<Observation>> = mutableListOf()
     private var solved: List<SolvedLED?> = emptyList()
     private var pass = 0
@@ -170,6 +176,7 @@ class ScanEngine(
         alignment = null
         observations = MutableList(targets.size) { mutableListOf() }
         solved = emptyList()
+        spotModel.clear(); prior = null; priorLED = -1
         placed = HashMap(); placedUndo.clear(); manual.clear(); stepLED = -1; markerAt = null
         pass = 0; viewer = null; step = Step.Idle; cancelled = false
         markers = emptyList(); baseMarks = emptyList(); markersVersion++
@@ -194,7 +201,7 @@ class ScanEngine(
 
     // ---- passes ----
 
-    fun updateSettings(s: ScanSettings) = post { settings = s.copy() }
+    fun updateSettings(s: ScanSettings) = post { settings = s.copy(); spotModel.capturePictures = s.capturePictures }
 
     /** Lights every LED once and records where the camera sees it from the current viewpoint. */
     fun startPass() = post {
@@ -334,7 +341,11 @@ class ScanEngine(
         val mine = hosts
         net.execute { for (h in mine) try { Controller(h).solo(0, -1, 1) } catch (e: Exception) { } }
         publishResults(error)
+        spotModel.learn(solved)          // the next pass picks spots with what this one taught
     }
+
+    /** The scan's labelled spot candidates as JSON for the server (null: none). GL thread, as [post]. */
+    fun spotSamples(): String? = spotModel.export(solved, "android")
 
     /** Re-solves everything seen so far and updates the summary and the markers. */
     private fun publishResults(err: String?) {
@@ -628,8 +639,10 @@ class ScanEngine(
             // Colour passes keep the colours of every frame (each is the next one's reference).
             val chroma = if (colourSteps > 0 && image.planes.size >= 3)
                 Chroma(image.planes[1].buffer, image.planes[2].buffer, image.planes[1].rowStride, image.planes[1].pixelStride) else null
+            val one = current.singleOrNull()
+            val near = if (one != null && priorPass == pass && one.global - priorLED in 1..2) prior else null
             spots = finder.analyse(yPlane.buffer, yPlane.rowStride, yPlane.pixelStride, w, h, settings.threshold,
-                chroma, if (current.size > 1) current.size else 0)
+                chroma, if (current.size > 1) current.size else 0, spotModel, near)
         } finally {
             image.close()
         }
@@ -639,26 +652,37 @@ class ScanEngine(
             if (viewer == null) viewer = origin      // where the user stood for the first pass
             return
         }
+        val one = current.singleOrNull()
+        val cands = finder.candidates
+        if (one != null && cands.isNotEmpty()) {
+            spotModel.add(one.global, origin, cands.map { ray(camera, it.u, it.v, w, h).first }, cands)
+            if (finder.chosen >= 0) { prior = spots.firstOrNull(); priorLED = one.global; priorPass = pass }
+        }
         for ((k, target) in current.withIndex()) {
             val spot = spots.getOrNull(k) ?: continue
             record(frame, camera, target, spot, w, h, origin)
         }
     }
 
-    /** A sighting of `target` at `spot` (pixels of the w x h CPU image): its ray (and depth point) in world space. */
-    private fun record(frame: Frame, camera: Camera, target: ScanTarget, spot: Spot, w: Int, h: Int, origin: Vec3) {
-        val pose = camera.pose
-
-        // Pixel -> ray. The camera pose is OpenGL style (+X right, +Y up, -Z forward, relative to the image
-        // as read out), and the intrinsics are for this CPU image; image Y runs downwards.
+    /**
+     * Pixel (of the w x h CPU image) -> ray direction in world space, and the point on the camera's z = -1 plane.
+     * The camera pose is OpenGL style (+X right, +Y up, -Z forward, relative to the image as read out), and
+     * the intrinsics are for this CPU image; image Y runs downwards.
+     */
+    private fun ray(camera: Camera, px: Float, py: Float, w: Int, h: Int): Triple<Vec3, Float, Float> {
         val k = camera.imageIntrinsics
         val dims = k.imageDimensions
         val sx = if (dims[0] > 0) dims[0].toFloat() / w else 1f
         val sy = if (dims[1] > 0) dims[1].toFloat() / h else 1f
-        val u = spot.u * sx; val v = spot.v * sy
+        val u = px * sx; val v = py * sy
         val f = k.focalLength; val c = k.principalPoint
         val lx = (u - c[0]) / f[0]; val ly = -(v - c[1]) / f[1]
-        val dir = Vec3.of(pose.rotateVector(floatArrayOf(lx, ly, -1f))).normalized()
+        return Triple(Vec3.of(camera.pose.rotateVector(floatArrayOf(lx, ly, -1f))).normalized(), lx, ly)
+    }
+
+    /** A sighting of `target` at `spot` (pixels of the w x h CPU image): its ray (and depth point) in world space. */
+    private fun record(frame: Frame, camera: Camera, target: ScanTarget, spot: Spot, w: Int, h: Int, origin: Vec3) {
+        val (dir, lx, ly) = ray(camera, spot.u, spot.v, w, h)
         val hit = depthPoint(frame, camera, spot.u / w, spot.v / h, lx, ly)
         val sighting = Observation(origin, dir, hit, spot.strength.toFloat(), pass)
         if (settings.flash) {

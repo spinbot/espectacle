@@ -106,7 +106,7 @@ enum Solver {
         return n % 2 == 1 ? s[n / 2] : (s[n / 2 - 1] + s[n / 2]) / 2
     }
 
-    /// Solves every LED, removes implausible results and fills the gaps.
+    /// Solves every LED, removes implausible results, fills the gaps and fits each wire as a whole.
     /// `strings` are the index ranges of each physical wire. `maxStep` is the furthest two
     /// neighbouring LEDs on a wire can be apart (metres); `limitIgnored` reports that it
     /// was clearly too small for this wire and was not applied.
@@ -119,6 +119,7 @@ enum Solver {
         let r = rejectUnreachable(&out, strings: strings, maxStep: maxStep)
         for (i, p) in fixed where out.indices.contains(i) { out[i] = SolvedLED(p: p, quality: .triangulated) }
         fillGaps(&out, strings: strings)
+        refineStrands(&out, observations, strings: strings, maxStep: r.used, fixed: fixed)
         return (out, r.ignored, r.used)
     }
 
@@ -198,6 +199,125 @@ enum Solver {
                     out[i] = SolvedLED(p: out[k]!.p, quality: .interpolated)
                 }
             }
+        }
+    }
+
+    // MARK: - Fitting each wire as a whole (keep in step with Solver.kt)
+
+    private static let raySigma = 0.015         // metres: how far a good ray misses its LED (tracking slip)
+    private static let rayRobust = 0.03         // beyond this a ray counts less and less (a reflection, a bump)
+    private static let depthSigma = 0.10        // LiDAR along a ray: noisy in foliage
+    private static let depthRobust = 0.15
+    private static let maxMove: Float = 0.04    // a "good" LED the wire moves further than this was wrong
+
+    /// Fits each wire as one strand: every LED stays close to the camera rays that saw it, neighbours on the
+    /// wire are never further apart than the wire's spacing, and the strand is kept smooth. An LED's position
+    /// along its rays (the part triangulation gets wrong when the views are nearly parallel, and that a single
+    /// view can't give) then comes from its neighbours. Afterwards a "good" LED the wire had to move away
+    /// from where its rays meet is marked estimated (so it is scanned again), and an LED whose rays from
+    /// well-separated views meet where the wire put it is marked good. The spacing is measured from the
+    /// wire's good neighbours (at most `maxStep` when that's set); a wire with too few is left as it is.
+    static func refineStrands(_ out: inout [SolvedLED?], _ observations: [[Observation]], strings: [Range<Int>],
+                              maxStep: Float, fixed: [Int: SIMD3<Float>] = [:]) {
+        for range in strings {
+            let n = range.count
+            guard n >= 3, range.allSatisfy({ out[$0] != nil }) else { continue }
+            // The spacing: neighbours both seen from two sides, a little above the typical gap.
+            var gaps: [Float] = []
+            for i in range.lowerBound..<(range.upperBound - 1) {
+                let a = out[i]!, b = out[i + 1]!
+                if a.quality == .triangulated && b.quality == .triangulated { gaps.append(simd_distance(a.p, b.p)) }
+            }
+            var step = gaps.count >= 4 ? gaps.sorted()[min(gaps.count - 1, gaps.count * 3 / 4)] * 1.15 : maxStep
+            if maxStep > 0 { step = min(step, maxStep) }
+            guard step >= 0.005 else { continue }
+            var x = range.map { SIMD3<Double>(out[$0]!.p) }
+            let start = x
+            var stiff = [simd_double3x3](repeating: simd_double3x3(0), count: n)
+            let wS = 1.0 / (Double(step) * Double(step))
+            for _ in 0..<40 {
+                for k in 0..<n {
+                    fitLED(k, &x, &stiff[k], observations[range.lowerBound + k], fixed[range.lowerBound + k], wS)
+                }
+                for _ in 0..<4 { keepSpacing(&x, stiff, Double(step)) }
+            }
+            for _ in 0..<20 { keepSpacing(&x, stiff, Double(step)) }
+            for k in 0..<n {
+                let i = range.lowerBound + k
+                let p = SIMD3<Float>(x[k])
+                if let f = fixed[i] { out[i] = SolvedLED(p: f, quality: .triangulated); continue }
+                let moved = simd_distance(SIMD3<Float>(start[k]), p)
+                let inliers = observations[i].filter { simd_dot(p - $0.origin, $0.dir) > 0.1 && distance(p, to: $0) <= rayTolerance }
+                let was = out[i]!.quality
+                let meet = closestPoint(to: inliers).map { simd_distance($0, p) } ?? 1
+                let agree = inliers.count >= 2 && maxAngle(inliers) >= twoRayAngle && meet <= 0.03
+                let q: MapQuality
+                if was == .triangulated {
+                    q = inliers.count >= 2 && moved <= maxMove ? .triangulated : .interpolated
+                } else if agree {
+                    q = .triangulated
+                } else if was == .lidar {
+                    q = inliers.isEmpty ? .interpolated : .lidar
+                } else {
+                    q = was
+                }
+                out[i] = SolvedLED(p: p, quality: q)
+            }
+        }
+    }
+
+    /// Moves one LED to where its rays, LiDAR and neighbours together want it; keeps how firmly it is held.
+    private static func fitLED(_ k: Int, _ x: inout [SIMD3<Double>], _ held: inout simd_double3x3, _ obs: [Observation],
+                               _ fixed: SIMD3<Float>?, _ wS: Double) {
+        if let f = fixed {
+            x[k] = SIMD3<Double>(f)
+            held = simd_double3x3(diagonal: SIMD3<Double>(repeating: 1e9))
+            return
+        }
+        let n = x.count
+        // Smooth: towards the middle of its neighbours (at an end, the line through the next two).
+        var m: SIMD3<Double>? = nil
+        if k > 0 && k < n - 1 { m = (x[k - 1] + x[k + 1]) / 2 }
+        else if k == 0 && n > 2 { m = 2 * x[1] - x[2] }
+        else if k == n - 1 && n > 2 { m = 2 * x[n - 2] - x[n - 3] }
+        let ws = m != nil ? wS : 1e-6
+        var a = simd_double3x3(diagonal: SIMD3<Double>(repeating: ws))
+        var b = ws * (m ?? x[k])
+        let wR = 1 / (raySigma * raySigma), wD = 1 / (depthSigma * depthSigma)
+        for r in obs {
+            let d = SIMD3<Double>(r.dir), o = SIMD3<Double>(r.origin)
+            let v = x[k] - o
+            let t = simd_dot(v, d)
+            if t < 0.1 { continue }
+            let miss = max(0, simd_length_squared(v) - t * t).squareRoot()
+            let w = wR / (1 + (miss / rayRobust) * (miss / rayRobust))
+            let ddT = simd_double3x3(columns: (d * d.x, d * d.y, d * d.z))
+            let perp = matrix_identity_double3x3 - ddT
+            a += w * perp
+            b += w * (perp * o)
+            guard let hit = r.lidar else { continue }
+            let th = Double(simd_distance(hit, r.origin))
+            let e = t - th
+            let wd = wD / (1 + (e / depthRobust) * (e / depthRobust))
+            a += wd * ddT
+            b += (wd * (simd_dot(d, o) + th)) * d
+        }
+        held = a
+        guard abs(a.determinant) >= 1e-12 else { return }
+        x[k] = a.inverse * b
+    }
+
+    /// Pulls neighbours that are further apart than `step` together, the more loosely held one moving more.
+    private static func keepSpacing(_ x: inout [SIMD3<Double>], _ stiff: [simd_double3x3], _ step: Double) {
+        for k in 0..<(x.count - 1) {
+            let d = x[k + 1] - x[k]
+            let len = simd_length(d)
+            if len <= step { continue }
+            let u = d / len
+            let kp = max(simd_dot(u, stiff[k] * u), 1e-6), kq = max(simd_dot(u, stiff[k + 1] * u), 1e-6)
+            let excess = len - step
+            x[k] += u * (excess * kq / (kp + kq))
+            x[k + 1] -= u * (excess * kp / (kp + kq))
         }
     }
 

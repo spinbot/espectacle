@@ -44,7 +44,7 @@ class ScanActivity : ComponentActivity(), GLSurfaceView.Renderer {
     private var state by mutableStateOf(EngineState())
     private var saving by mutableStateOf(false)
     private var hasDepth by mutableStateOf(false)
-    private var settings by mutableStateOf(ScanSettings())
+    private var settings by mutableStateOf(ScanSettings())   // capturePictures is remembered (onCreate)
     private var settingsOpen by mutableStateOf(false)
 
     private val background = BackgroundRenderer()
@@ -77,6 +77,7 @@ class ScanActivity : ComponentActivity(), GLSurfaceView.Renderer {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        settings = settings.copy(capturePictures = getSharedPreferences("scan", Context.MODE_PRIVATE).getBoolean("capturePictures", false))
         glView = GLSurfaceView(this).apply {
             preserveEGLContextOnPause = true
             setEGLContextClientVersion(2)
@@ -94,7 +95,11 @@ class ScanActivity : ComponentActivity(), GLSurfaceView.Renderer {
                         hasDepth = hasDepth, saving = saving, settings = settings, settingsOpen = settingsOpen,
                         onClose = ::finish,
                         onToggleSettings = { settingsOpen = !settingsOpen },
-                        onSettings = { settings = it; engine?.updateSettings(it) },
+                        onSettings = {
+                            settings = it
+                            engine?.updateSettings(it)
+                            getSharedPreferences("scan", Context.MODE_PRIVATE).edit().putBoolean("capturePictures", it.capturePictures).apply()
+                        },
                         onScan = { settingsOpen = false; engine?.startPass() },
                         onStop = { engine?.cancelPass() },
                         onSave = ::save,
@@ -138,11 +143,17 @@ class ScanActivity : ComponentActivity(), GLSurfaceView.Renderer {
         val j = job ?: return
         saving = true
         e.post {
+            val spots = e.spotSamples()
+            val weights = e.spotModel.serialise()
             when (val r = e.buildMap()) {
                 is ScanEngine.MapResult.Failed -> runOnUiThread { saving = false; render(state.copy(errorMessage = r.why)) }
                 is ScanEngine.MapResult.Ok -> bg.execute {
                     try {
                         server.saveMap(j.id, r.map)
+                        // What the spot model learnt stays on this phone; the labelled spots go to the server
+                        // (for training a better model later). Neither may stop the save.
+                        getSharedPreferences("scan", Context.MODE_PRIVATE).edit().putString("spotModel", weights).apply()
+                        if (spots != null) try { server.uploadSpots(spots) } catch (ex: Exception) { }
                         runOnUiThread {
                             Toast.makeText(this, "Saved. The server is sending it to the controllers.", Toast.LENGTH_LONG).show()
                             finish()
@@ -263,6 +274,7 @@ class ScanActivity : ComponentActivity(), GLSurfaceView.Renderer {
                 s.configure(config)
                 session = s
                 engine = ScanEngine(hasDepth, { runOnUiThread(it) }) { render(it) }.also { en ->
+                    en.spotModel.load(getSharedPreferences("scan", Context.MODE_PRIVATE).getString("spotModel", null))
                     en.updateSettings(settings)
                     job?.let { en.startSession(it, keepGood) }
                 }

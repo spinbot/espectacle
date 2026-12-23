@@ -117,6 +117,11 @@ class Server(base: String, private val password: String) {
         Http.request("$base/api/scan/props/$id/map", "PUT", body.toString(), password, 15000)
     }
 
+    /** A scan's labelled LED spot candidates (SpotModel.export), kept by the server for training. */
+    fun uploadSpots(json: String) {
+        Http.request("$base/api/scan/spots", "POST", json, password, 30000)
+    }
+
     companion object {
         /** "192.168.1.10:8080" -> "http://192.168.1.10:8080", no trailing slash. */
         fun normalise(s: String): String {

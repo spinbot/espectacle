@@ -103,7 +103,7 @@ object Solver {
     class Result(val leds: MutableList<SolvedLED?>, val limitIgnored: Boolean, val limitUsed: Float)
 
     /**
-     * Solves every LED, removes implausible results and fills the gaps. `strings` are the index ranges of
+     * Solves every LED, removes implausible results, fills the gaps and fits each wire as a whole. `strings` are the index ranges of
      * each physical wire; `maxStep` the furthest two neighbouring LEDs can be apart (metres). `fixed`
      * positions override measurements and are never rejected.
      */
@@ -114,7 +114,151 @@ object Solver {
         val r = rejectUnreachable(out, strings, maxStep)
         for ((i, p) in fixed) if (i in out.indices) out[i] = SolvedLED(p, Quality.TRIANGULATED)
         fillGaps(out, strings)
+        refineStrands(out, observations, strings, r.second, fixed)
         return Result(out, r.first, r.second)
+    }
+
+    // ---------- Fitting each wire as a whole (keep in step with Solver.swift) ----------
+
+    private const val raySigma = 0.015         // metres: how far a good ray misses its LED (tracking slip)
+    private const val rayRobust = 0.03         // beyond this a ray counts less and less (a reflection, a bump)
+    private const val depthSigma = 0.10        // LiDAR / depth along a ray: noisy in foliage
+    private const val depthRobust = 0.15
+    private const val maxMove = 0.04f          // a "good" LED the wire moves further than this was wrong
+
+    /**
+     * Fits each wire as one strand: every LED stays close to the camera rays that saw it, neighbours on the
+     * wire are never further apart than the wire's spacing, and the strand is kept smooth. An LED's position
+     * along its rays (the part triangulation gets wrong when the views are nearly parallel, and that a single
+     * view can't give) then comes from its neighbours. Afterwards a "good" LED the wire had to move away
+     * from where its rays meet is marked estimated (so it is scanned again), and an LED whose rays from
+     * well-separated views meet where the wire put it is marked good. The spacing is measured from the
+     * wire's good neighbours (at most `maxStep` when that's set); a wire with too few is left as it is.
+     */
+    fun refineStrands(out: MutableList<SolvedLED?>, observations: List<List<Observation>>, strings: List<IntRange>,
+                      maxStep: Float, fixed: Map<Int, Vec3> = emptyMap()) {
+        for (range in strings) {
+            val n = range.last - range.first + 1
+            if (n < 3 || range.any { out[it] == null }) continue
+            // The spacing: neighbours both seen from two sides, a little above the typical gap.
+            val gaps = ArrayList<Float>()
+            for (i in range.first until range.last) {
+                val a = out[i]!!; val b = out[i + 1]!!
+                if (a.quality == Quality.TRIANGULATED && b.quality == Quality.TRIANGULATED) gaps.add(a.p.distance(b.p))
+            }
+            var step = if (gaps.size >= 4) gaps.sorted()[min(gaps.size - 1, gaps.size * 3 / 4)] * 1.15f else maxStep
+            if (maxStep > 0f) step = min(step, maxStep)
+            if (step < 0.005f) continue
+            val x = Array(n) { k -> out[range.first + k]!!.p.let { doubleArrayOf(it.x.toDouble(), it.y.toDouble(), it.z.toDouble()) } }
+            val start = Array(n) { k -> x[k].copyOf() }
+            val stiff = Array(n) { DoubleArray(9) }
+            val wS = 1.0 / (step.toDouble() * step)
+            for (iter in 0 until 40) {
+                for (k in 0 until n) fitLED(k, x, stiff[k], observations[range.first + k], fixed[range.first + k], wS)
+                repeat(4) { keepSpacing(x, stiff, step.toDouble()) }
+            }
+            repeat(20) { keepSpacing(x, stiff, step.toDouble()) }
+            for (k in 0 until n) {
+                val i = range.first + k
+                val p = Vec3(x[k][0].toFloat(), x[k][1].toFloat(), x[k][2].toFloat())
+                val f = fixed[i]
+                if (f != null) { out[i] = SolvedLED(f, Quality.TRIANGULATED); continue }
+                val moved = Vec3(start[k][0].toFloat(), start[k][1].toFloat(), start[k][2].toFloat()).distance(p)
+                val inliers = observations[i].filter { ((p - it.origin) dot it.dir) > 0.1f && distance(p, it) <= rayTolerance }
+                val was = out[i]!!.quality
+                val agree = inliers.size >= 2 && maxAngle(inliers) >= twoRayAngle &&
+                    (closestPoint(inliers)?.distance(p) ?: 1f) <= 0.03f
+                val q = when {
+                    was == Quality.TRIANGULATED -> if (inliers.size >= 2 && moved <= maxMove) Quality.TRIANGULATED else Quality.INTERPOLATED
+                    agree -> Quality.TRIANGULATED
+                    was == Quality.DEPTH -> if (inliers.isNotEmpty()) Quality.DEPTH else Quality.INTERPOLATED
+                    else -> was
+                }
+                out[i] = SolvedLED(p, q)
+            }
+        }
+    }
+
+    /** Moves one LED to where its rays, depth and neighbours together want it; keeps how firmly it is held. */
+    private fun fitLED(k: Int, x: Array<DoubleArray>, a: DoubleArray, obs: List<Observation>, fixed: Vec3?, wS: Double) {
+        if (fixed != null) {
+            x[k][0] = fixed.x.toDouble(); x[k][1] = fixed.y.toDouble(); x[k][2] = fixed.z.toDouble()
+            for (j in 0 until 9) a[j] = if (j % 4 == 0) 1e9 else 0.0
+            return
+        }
+        val n = x.size
+        val b = DoubleArray(3)
+        a.fill(0.0)
+        // Smooth: towards the middle of its neighbours (at an end, the line through the next two).
+        val m: DoubleArray? = when {
+            k > 0 && k < n - 1 -> DoubleArray(3) { (x[k - 1][it] + x[k + 1][it]) / 2 }
+            k == 0 && n > 2 -> DoubleArray(3) { 2 * x[1][it] - x[2][it] }
+            k == n - 1 && n > 2 -> DoubleArray(3) { 2 * x[n - 2][it] - x[n - 3][it] }
+            else -> null
+        }
+        val ws = if (m != null) wS else 1e-6
+        val target = m ?: x[k]
+        for (j in 0..2) { a[j * 4] += ws; b[j] += ws * target[j] }
+        val wR = 1.0 / (raySigma * raySigma)
+        val wD = 1.0 / (depthSigma * depthSigma)
+        for (r in obs) {
+            val d = doubleArrayOf(r.dir.x.toDouble(), r.dir.y.toDouble(), r.dir.z.toDouble())
+            val o = doubleArrayOf(r.origin.x.toDouble(), r.origin.y.toDouble(), r.origin.z.toDouble())
+            val v = DoubleArray(3) { x[k][it] - o[it] }
+            val t = v[0] * d[0] + v[1] * d[1] + v[2] * d[2]
+            if (t < 0.1) continue
+            val miss = sqrt(max(0.0, v[0] * v[0] + v[1] * v[1] + v[2] * v[2] - t * t))
+            val w = wR / (1 + (miss / rayRobust) * (miss / rayRobust))
+            for (i in 0..2) for (j in 0..2) {
+                val pm = (if (i == j) 1.0 else 0.0) - d[i] * d[j]
+                a[i * 3 + j] += w * pm
+                b[i] += w * pm * o[j]
+            }
+            val hit = r.depth ?: continue
+            val th = sqrt((hit.x - r.origin.x).toDouble().let { it * it } + (hit.y - r.origin.y).toDouble().let { it * it } +
+                (hit.z - r.origin.z).toDouble().let { it * it })
+            val e = t - th
+            val wd = wD / (1 + (e / depthRobust) * (e / depthRobust))
+            val along = d[0] * o[0] + d[1] * o[1] + d[2] * o[2] + th
+            for (i in 0..2) {
+                for (j in 0..2) a[i * 3 + j] += wd * d[i] * d[j]
+                b[i] += wd * d[i] * along
+            }
+        }
+        val p = solve3(a, b) ?: return
+        x[k][0] = p[0]; x[k][1] = p[1]; x[k][2] = p[2]
+    }
+
+    /** Pulls neighbours that are further apart than `step` together, the more loosely held one moving more. */
+    private fun keepSpacing(x: Array<DoubleArray>, stiff: Array<DoubleArray>, step: Double) {
+        for (k in 0 until x.size - 1) {
+            val p = x[k]; val q = x[k + 1]
+            val d = DoubleArray(3) { q[it] - p[it] }
+            val len = sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2])
+            if (len <= step) continue
+            val u = DoubleArray(3) { d[it] / len }
+            val kp = held(stiff[k], u); val kq = held(stiff[k + 1], u)
+            val excess = len - step
+            val mp = excess * kq / (kp + kq); val mq = excess * kp / (kp + kq)
+            for (j in 0..2) { p[j] += u[j] * mp; q[j] -= u[j] * mq }
+        }
+    }
+
+    private fun held(a: DoubleArray, u: DoubleArray): Double {
+        var s = 0.0
+        for (i in 0..2) for (j in 0..2) s += u[i] * a[i * 3 + j] * u[j]
+        return max(s, 1e-6)
+    }
+
+    private fun solve3(a: DoubleArray, b: DoubleArray): DoubleArray? {
+        val det = a[0] * (a[4] * a[8] - a[5] * a[7]) - a[1] * (a[3] * a[8] - a[5] * a[6]) + a[2] * (a[3] * a[7] - a[4] * a[6])
+        if (abs(det) < 1e-12) return null
+        val inv = doubleArrayOf(
+            a[4] * a[8] - a[5] * a[7], a[2] * a[7] - a[1] * a[8], a[1] * a[5] - a[2] * a[4],
+            a[5] * a[6] - a[3] * a[8], a[0] * a[8] - a[2] * a[6], a[2] * a[3] - a[0] * a[5],
+            a[3] * a[7] - a[4] * a[6], a[1] * a[6] - a[0] * a[7], a[0] * a[4] - a[1] * a[3],
+        )
+        return DoubleArray(3) { (inv[it * 3] * b[0] + inv[it * 3 + 1] * b[1] + inv[it * 3 + 2] * b[2]) / det }
     }
 
     /**
