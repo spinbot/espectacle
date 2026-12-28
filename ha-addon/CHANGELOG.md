@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.16.22
 
 - Settings: Download LED pictures – the spot pictures the phone apps saved from scans, as one file: each scan's data plus a picture sheet of its spots (the real LEDs in green, the rest in red). Shows how many have been collected.
 
