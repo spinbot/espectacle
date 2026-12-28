@@ -40,6 +40,13 @@ export async function renderSettings(box: HTMLElement, data: () => AppData) {
       <label class="button-like">Restore from a backup…<input type="file" accept=".gz,.tgz,application/gzip" data-restore hidden></label></div>
     <p class="hint" data-restore-status></p>
 
+    <h2>LED pictures from scans</h2>
+    <p class="hint">Small pictures of the spots the scanner considered, sent by the phone apps when a scan is saved
+      with “Save LED pictures” on (scan settings). For training a better LED detector. The download has each scan's
+      data and a picture sheet: spots that were the LED in green, the rest in red. Not part of backups.</p>
+    <div class="row"><a class="button-like" href="/api/scan/spots/download" data-spots-dl download>Download LED pictures</a>
+      <span class="hint" data-spots-count></span></div>
+
     <h2>Firmware builds</h2>
     <p class="hint">Baked into firmware built here (Devices → Build firmware), so new controllers join your WiFi on
       their own and say hello to this server. Kept on the server only (and inside the firmware files it builds).</p>
@@ -144,6 +151,11 @@ export async function renderSettings(box: HTMLElement, data: () => AppData) {
 
   const q = <T extends HTMLElement>(sel: string) => box.querySelector<T>(sel)!;
   const status = q('[data-mqtt-status]');
+  fetch('/api/scan/spots', { credentials: 'same-origin' }).then(r => r.ok ? r.json() : null).then((j: { scans: number; samples: number; real: number } | null) => {
+    if (!j) return;
+    q('[data-spots-count]').textContent = j.scans ? `${j.scans} scan${j.scans === 1 ? '' : 's'}, ${j.samples} spots (${j.real} were the LED)` : 'None yet.';
+    if (!j.scans) q('[data-spots-dl]').hidden = true;
+  }).catch(() => {});
   q<HTMLInputElement>('[data-restore]').onchange = e => {
     const input = e.target as HTMLInputElement, file = input.files?.[0];
     input.value = '';

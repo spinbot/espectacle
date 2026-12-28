@@ -27,6 +27,8 @@ import { PropLooks } from './proplooks.js';
 import { AiShows } from './ai.js';
 import { Firmware, compareVersions } from './firmware.js';
 import { Builder } from './builder.js';
+import { ensureSheets } from './spotsheets.js';
+import * as tar from 'tar';
 import { request } from './controllers.js';
 import type { AppData, LightState } from '../shared/project.js';
 import { ledCountOf, layoutKey, mapIsCurrent, stringsOf, offRuns } from '../shared/layout.js';
@@ -375,6 +377,17 @@ export function makeApp() {
     const who = String(b.platform ?? 'app').replace(/[^a-z0-9]/gi, '').slice(0, 20) || 'app';
     await fs.writeFile(path.join(dir, `${new Date().toISOString().replace(/[:.]/g, '-')}-${who}.json`), JSON.stringify(b));
     res.json({ ok: true, samples: b.samples.length });
+  });
+  // Everything in data/spot-samples as one .tar.gz: each scan's JSON plus a PNG of its spots (made here).
+  app.get('/api/scan/spots/download', async (_req, res) => {
+    const dir = path.join(dataDir, 'spot-samples');
+    if (!(await ensureSheets(dir))) { res.status(404).json({ error: 'no LED pictures yet' }); return; }
+    const d = new Date(), z = (n: number) => String(n).padStart(2, '0');
+    res.setHeader('Content-Type', 'application/gzip');
+    res.setHeader('Content-Disposition', `attachment; filename="espectacle-led-pictures-${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}.tar.gz"`);
+    tar.c({ gzip: true, cwd: dataDir, portable: true, filter: p => !p.endsWith('.tmp') }, ['spot-samples'])
+      .on('error', (e: unknown) => { console.error('spot pictures:', e); res.destroy(e as Error); })
+      .pipe(res);
   });
   app.get('/api/scan/spots', async (_req, res) => {
     const dir = path.join(dataDir, 'spot-samples');

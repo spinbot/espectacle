@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Settings: Download LED pictures – the spot pictures the phone apps saved from scans, as one file: each scan's data plus a picture sheet of its spots (the real LEDs in green, the rest in red). Shows how many have been collected.
+
 ## 1.16.21
 
 - LED scanning (iPhone and Android): a small spot model on the phone picks the real LED among the bright spots in each frame, instead of always the brightest. It starts out choosing much as before and learns after each pass from that scan's results (spots that landed on LEDs seen from two sides were real), so reflections and glare that fooled one pass are passed over in the next; what it learns is kept for later scans. With the new “Save LED pictures” scan setting (off by default), a small picture of each spot considered is kept and, when the scan is saved, sent with its label to the server (data/spot-samples, not in backups) to train a better model later. GET /api/scan/spots counts them.
